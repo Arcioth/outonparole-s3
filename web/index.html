@@ -1,0 +1,1614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<title>OUT ON PAROLE // ESP32-S3</title>
+<style>
+  :root {
+    --bg: #080a0f;
+    --panel: rgba(12, 15, 22, 0.78);
+    --panel-solid: #10141e;
+    --border: rgba(255, 255, 255, 0.14);
+    --amber: #f59e0b;
+    --gold: #fbbf24;
+    --red: #ef4444;
+    --blue: #38bdf8;
+    --green: #10b981;
+    --text: #f3f6fb;
+    --dim: #9aa5b8;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text); font-family: var(--sans);
+    touch-action: none;
+  }
+  canvas#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  canvas#labels { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+  /* HUD Layout */
+  .hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+  .hud-top-left {
+    position: absolute; top: max(10px, env(safe-area-inset-top)); left: 12px;
+    display: flex; flex-direction: column; gap: 6px; max-width: 240px;
+  }
+  .radar-wrap {
+    width: 132px; height: 132px; border-radius: 14px; overflow: hidden;
+    border: 2px solid rgba(245,158,11,0.55); background: rgba(8,10,16,0.88);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.55); position: relative; pointer-events: auto;
+  }
+  canvas#radar { width: 100%; height: 100%; display: block; }
+  .district-pill {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 9px;
+    padding: 4px 9px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
+    text-transform: uppercase; color: var(--gold); backdrop-filter: blur(8px);
+    display: inline-flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .obj-box {
+    background: var(--panel); border-left: 3px solid var(--amber); border-radius: 0 8px 8px 0;
+    padding: 6px 9px; font-size: 12px; line-height: 1.3; backdrop-filter: blur(8px);
+    box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+  }
+  .obj-title { font-family: var(--mono); font-size: 10px; color: var(--amber); font-weight: 700; letter-spacing: 0.08em; }
+
+  .hud-top-right {
+    position: absolute; top: max(10px, env(safe-area-inset-top)); right: 12px;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+  }
+  .stat-strip {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 7px 11px; backdrop-filter: blur(8px);
+  }
+  .cash { font-family: var(--mono); font-size: 18px; font-weight: 800; color: #34d399; letter-spacing: -0.02em; }
+  .stars { font-size: 16px; letter-spacing: 2px; color: rgba(255,255,255,0.2); }
+  .stars .on { color: #fbbf24; text-shadow: 0 0 10px rgba(251,191,36,0.75); }
+  .stars.hot .on { animation: flashStar 0.45s infinite alternate; }
+  @keyframes flashStar { from { color: #ef4444; } to { color: #38bdf8; } }
+
+  .bars { display: flex; flex-direction: column; gap: 4px; width: 148px; }
+  .bar-bg { height: 7px; border-radius: 99px; background: rgba(255,255,255,0.14); overflow: hidden; }
+  .bar-hp { height: 100%; width: 100%; background: linear-gradient(90deg, #dc2626, #22c55e); transition: width 0.12s; }
+  .bar-ar { height: 100%; width: 25%; background: linear-gradient(90deg, #0284c7, #38bdf8); transition: width 0.12s; }
+  .weap-pill {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 5px 10px; font-family: var(--mono); font-size: 12px; font-weight: 700;
+    display: flex; align-items: center; gap: 10px; backdrop-filter: blur(8px);
+  }
+  .top-tools {
+    display: flex; gap: 5px; pointer-events: auto;
+  }
+  .mini-btn {
+    background: var(--panel); border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; padding: 5px 9px; font-family: var(--mono); font-size: 11px;
+    font-weight: 700; cursor: pointer; backdrop-filter: blur(8px);
+  }
+  .mini-btn.active { border-color: var(--amber); color: var(--amber); }
+
+  /* Center Reticle & Banners */
+  .crosshair {
+    position: absolute; left: 50%; top: 50%; width: 18px; height: 18px;
+    transform: translate(-50%, -50%); pointer-events: none; opacity: 0.85;
+  }
+  .crosshair::before, .crosshair::after {
+    content: ""; position: absolute; background: rgba(255,255,255,0.92);
+    box-shadow: 0 0 4px rgba(0,0,0,0.8);
+  }
+  .crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
+  .crosshair::after { top: 8px; left: 0; width: 18px; height: 2px; }
+
+  .big-banner {
+    position: absolute; left: 50%; top: 24%; transform: translateX(-50%);
+    font-size: clamp(26px, 5vw, 48px); font-weight: 900; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--gold); text-shadow: 0 4px 24px rgba(0,0,0,0.9);
+    opacity: 0; transition: opacity 0.25s; pointer-events: none; text-align: center;
+  }
+  .big-banner.show { opacity: 1; }
+  .big-banner.red { color: var(--red); }
+  .big-banner.blue { color: var(--blue); }
+
+  .toast-msg {
+    position: absolute; left: 50%; bottom: 108px; transform: translateX(-50%);
+    background: rgba(9, 11, 18, 0.88); border: 1px solid rgba(245,158,11,0.5);
+    padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 600;
+    max-width: min(480px, 88vw); text-align: center; opacity: 0; transition: opacity 0.2s;
+  }
+  .toast-msg.show { opacity: 1; }
+
+  .context-cta {
+    position: absolute; left: 50%; bottom: 152px; transform: translateX(-50%);
+    pointer-events: auto; display: none;
+    background: linear-gradient(180deg, #f59e0b, #d97706); color: #090a0f;
+    border: 2px solid #fde68a; border-radius: 12px; padding: 9px 18px;
+    font-weight: 800; font-size: 13px; letter-spacing: 0.04em; cursor: pointer;
+    box-shadow: 0 6px 24px rgba(245,158,11,0.4);
+  }
+  .context-cta.show { display: inline-flex; align-items: center; gap: 8px; }
+
+  .speedo {
+    position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%);
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 6px 14px; font-family: var(--mono); font-size: 13px; font-weight: 800;
+    display: none; gap: 14px; align-items: center; backdrop-filter: blur(8px);
+  }
+  .speedo.show { display: flex; }
+
+  /* Tablet / Touch Controls */
+  .touch-layer {
+    position: fixed; inset: 0; pointer-events: none; z-index: 15; display: none;
+  }
+  .touch-layer.active { display: block; }
+  .stick-zone {
+    position: absolute; left: max(18px, env(safe-area-inset-left)); bottom: max(20px, env(safe-area-inset-bottom));
+    width: 146px; height: 146px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,255,255,0.08), rgba(255,255,255,0.02));
+    border: 2px solid rgba(255,255,255,0.22); pointer-events: auto;
+  }
+  .stick-knob {
+    position: absolute; left: 50%; top: 50%; width: 58px; height: 58px;
+    margin: -29px 0 0 -29px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, rgba(251,191,36,0.9), rgba(217,119,6,0.75));
+    border: 2px solid rgba(255,255,255,0.65); box-shadow: 0 4px 16px rgba(0,0,0,0.45);
+  }
+  .look-zone {
+    position: absolute; right: 0; top: 82px; bottom: 0; left: 36%;
+    pointer-events: auto;
+  }
+  .action-pad {
+    position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom));
+    display: grid; grid-template-columns: repeat(3, 62px); gap: 9px; pointer-events: auto;
+  }
+  .tbtn {
+    width: 62px; height: 56px; border-radius: 14px; border: 1.5px solid rgba(255,255,255,0.28);
+    background: rgba(14, 18, 28, 0.72); color: #fff; font-weight: 800; font-size: 11px;
+    font-family: var(--mono); display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 2px; backdrop-filter: blur(6px);
+  }
+  .tbtn.fire {
+    grid-column: span 2; width: 100%; height: 64px;
+    background: radial-gradient(circle at 30% 30%, rgba(239,68,68,0.85), rgba(185,28,28,0.85));
+    border-color: #fca5a5; font-size: 14px;
+  }
+  .tbtn.car { background: rgba(245, 158, 11, 0.28); border-color: var(--amber); color: var(--gold); }
+  .tbtn.pressed { transform: scale(0.93); filter: brightness(1.25); }
+
+  /* Drive Pedal Overlay for Tablets (optional toggle while in car) */
+  .drive-pedals {
+    position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: max(154px, env(safe-area-inset-bottom));
+    display: none; gap: 10px; pointer-events: auto;
+  }
+  .drive-pedals.show { display: flex; }
+  .pedal {
+    width: 72px; height: 74px; border-radius: 14px; border: 1.5px solid rgba(255,255,255,0.3);
+    background: rgba(15, 23, 42, 0.76); color: #fff; font-family: var(--mono);
+    font-weight: 800; font-size: 12px; display: grid; place-items: center;
+  }
+  .pedal.gas { border-color: #34d399; color: #6ee7b7; }
+  .pedal.brk { border-color: #f87171; color: #fca5a5; }
+
+  /* Overlays: Join Lobby, Pawn Kings Shop, Full City Map */
+  .modal-bg {
+    position: fixed; inset: 0; z-index: 30; background: rgba(6, 8, 13, 0.84);
+    backdrop-filter: blur(12px); display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-bg.hidden { display: none; }
+  .modal {
+    width: min(480px, 100%); background: var(--panel-solid); border: 1px solid rgba(245,158,11,0.45);
+    border-radius: 18px; padding: 20px; box-shadow: 0 24px 60px rgba(0,0,0,0.7);
+    display: flex; flex-direction: column; gap: 12px; max-height: 92vh; overflow-y: auto;
+  }
+  .modal h1 { margin: 0; font-size: 24px; letter-spacing: 0.04em; color: var(--gold); }
+  .modal p { margin: 0; color: var(--dim); font-size: 13px; line-height: 1.5; }
+  .field-row { display: flex; gap: 8px; }
+  .inp {
+    flex: 1; min-height: 44px; background: #090b11; border: 1px solid var(--border);
+    border-radius: 10px; padding: 0 12px; color: #fff; font-family: var(--mono); font-size: 14px;
+  }
+  .btn-go {
+    min-height: 46px; border: none; border-radius: 11px; cursor: pointer;
+    background: linear-gradient(180deg, #f59e0b, #d97706); color: #090a0f;
+    font-weight: 800; font-size: 15px; letter-spacing: 0.04em; padding: 0 20px;
+  }
+  .controls-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    background: #0a0d14; border: 1px solid var(--border); border-radius: 12px; padding: 10px;
+    font-size: 11.5px; color: var(--dim);
+  }
+  .controls-grid strong { color: var(--text); display: block; margin-bottom: 3px; font-family: var(--mono); }
+  .shop-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    background: #0a0d14; border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px;
+  }
+  canvas#fullMap {
+    width: 100%; aspect-ratio: 1; border-radius: 12px; border: 1px solid var(--border); background: #07090e;
+  }
+  .pc-hint {
+    position: absolute; left: 12px; bottom: 12px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 9px;
+    padding: 5px 10px; font-family: var(--mono); font-size: 10.5px; color: var(--dim);
+  }
+  @media (max-width: 820px) { .pc-hint { display: none; } }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="labels"></canvas>
+
+<div class="hud">
+  <div class="hud-top-left">
+    <div class="radar-wrap" onclick="toggleMap()" title="Tap to open full city map (M)">
+      <canvas id="radar" width="160" height="160"></canvas>
+    </div>
+    <div class="district-pill">
+      <span id="districtName">MARKET ROW</span>
+      <span id="clockText">16:30</span>
+    </div>
+    <div class="obj-box">
+      <div id="missionTitle" class="obj-title">WALT'S BOARD</div>
+      <div id="missionObj">Visit Walt's Lot (W) to start a job</div>
+    </div>
+  </div>
+
+  <div class="hud-top-right">
+    <div class="stat-strip">
+      <div>
+        <div id="cashText" class="cash">$350</div>
+        <div id="starsText" class="stars">★★★★★</div>
+      </div>
+      <div class="bars">
+        <div class="bar-bg"><div id="hpBar" class="bar-hp"></div></div>
+        <div class="bar-bg"><div id="arBar" class="bar-ar"></div></div>
+      </div>
+    </div>
+    <div class="weap-pill">
+      <span id="weapName">PISTOL</span>
+      <span id="ammoText">12 / 48</span>
+      <span id="netBadge" style="color:#34d399">SYNC</span>
+    </div>
+    <div class="top-tools">
+      <button id="ctrlModeBtn" class="mini-btn" type="button" onclick="toggleControlMode()">AUTO</button>
+      <button class="mini-btn" type="button" onclick="cycleCamera()">CAM</button>
+      <button class="mini-btn" type="button" onclick="toggleMap()">MAP</button>
+      <button class="mini-btn" type="button" onclick="cycleRadio()">RADIO</button>
+      <button class="mini-btn" type="button" onclick="skipWorldTime()">+4H</button>
+    </div>
+  </div>
+
+  <div id="crosshair" class="crosshair"></div>
+  <div id="bigBanner" class="big-banner">DAY THREE</div>
+  <button id="contextCta" class="context-cta" type="button" onclick="triggerContextAction()">ACTION</button>
+  <div id="toastMsg" class="toast-msg"></div>
+
+  <div id="speedo" class="speedo">
+    <span id="carNameText">SEDAN</span>
+    <span id="speedText" style="color:#fbbf24">0 KM/H</span>
+    <span id="carHpText" style="color:#34d399">100%</span>
+    <span id="radioText" style="color:#38bdf8">RADIO OFF</span>
+  </div>
+
+  <div class="pc-hint">
+    WASD Move/Drive · Mouse Aim · LMB Fire · F Car · Space Jump/Drift · R Reload · Q/E Weap · B Action · H Horn/Siren · V Cam · M Map · Tab Radio
+  </div>
+</div>
+
+<!-- Tablet / Phone Touch Controls -->
+<div id="touchLayer" class="touch-layer">
+  <div id="lookZone" class="look-zone"></div>
+  <div id="stickZone" class="stick-zone"><div id="stickKnob" class="stick-knob"></div></div>
+  <div id="drivePedals" class="drive-pedals">
+    <button id="btnBrake" class="pedal brk" type="button">REV / BRK</button>
+    <button id="btnGas" class="pedal gas" type="button">GAS</button>
+  </div>
+  <div class="action-pad">
+    <button id="btnCar" class="tbtn car" type="button">CAR</button>
+    <button id="btnJump" class="tbtn" type="button">JUMP</button>
+    <button id="btnWeap" class="tbtn" type="button">WEAP</button>
+    <button id="btnReload" class="tbtn" type="button">RLD</button>
+    <button id="btnHorn" class="tbtn" type="button">HORN</button>
+    <button id="btnCrouch" class="tbtn" type="button">CRCH</button>
+    <button id="btnFire" class="tbtn fire" type="button">FIRE</button>
+    <button id="btnAct" class="tbtn car" type="button">ACT</button>
+  </div>
+</div>
+
+<!-- Join Lobby Modal -->
+<div id="joinModal" class="modal-bg">
+  <div class="modal">
+    <div>
+      <div style="font-family:var(--mono);font-size:11px;color:var(--amber);letter-spacing:0.12em;">ESP32-S3 MULTIPLAYER OPEN WORLD</div>
+      <h1>OUT ON PAROLE</h1>
+    </div>
+    <p>Adapted from <strong>shaydex-codes/outonparole</strong> for ESP32-S3 SoftAP multiplayer. Explore the synced city, steal cars, run Walt's 5 co-op jobs, rob shops, hit Pay'n'Spray, and outrun the police &amp; chopper together on Tablets and PCs.</p>
+    <div class="field-row">
+      <input id="nameInput" class="inp" maxlength="14" value="Parolee" placeholder="Your callsign..." />
+      <button class="btn-go" type="button" onclick="enterCity()">ENTER CITY</button>
+    </div>
+    <div class="controls-grid">
+      <div>
+        <strong>PC CONTROLS</strong>
+        WASD Move/Drive · Click to Aim<br/>
+        LMB Shoot · F Enter/Exit Car<br/>
+        Space Jump/Drift · R Reload<br/>
+        Q/E Weapons · B Job/Shop/Rob<br/>
+        H Horn/Siren · V Cam · M Map
+      </div>
+      <div>
+        <strong>TABLET / TOUCH</strong>
+        Left Stick: Walk / Steer<br/>
+        Right Screen: Drag Aim/Look<br/>
+        GAS/BRK pedals appear in car<br/>
+        Tap golden CTA pill to start jobs, rob shops, or open Pawn Kings!
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Pawn Kings Gun Shop Modal -->
+<div id="shopModal" class="modal-bg hidden">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h1 style="font-size:20px;">PAWN KINGS // BACK ROOM</h1>
+      <button class="mini-btn" type="button" onclick="closeModals()">CLOSE</button>
+    </div>
+    <div id="shopList" style="display:flex;flex-direction:column;gap:8px;"></div>
+  </div>
+</div>
+
+<!-- Full Interactive City Map Modal -->
+<div id="mapModal" class="modal-bg hidden">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h1 style="font-size:18px;">CITY MAP // SYNCED LIVE</h1>
+      <button class="mini-btn" type="button" onclick="closeModals()">CLOSE (M)</button>
+    </div>
+    <canvas id="fullMap" width="440" height="440"></canvas>
+    <p style="font-family:var(--mono);font-size:11px;">
+      [W] Walt's Lot · [$] Pawn Kings · [S] Pay'n'Spray · [E] Export Docks · [R] Robbable Shops · [H] Hospital · [P] Precinct · ★ Mission Target
+    </p>
+  </div>
+</div>
+
+<script>
+// ============================================================================
+// Constants & Shared City Layout (Matches ESP32-S3 src/main.cpp Exactly)
+// ============================================================================
+const LANDMARKS = {
+  walt:   { x: -120, z: -30,  label: "WALT'S LOT",  tag: "W", col: "#fbbf24" },
+  pawn:   { x:   88, z:  26,  label: "PAWN KINGS",  tag: "$", col: "#34d399" },
+  spray:  { x:   60, z: -120, label: "PAY'N'SPRAY", tag: "S", col: "#38bdf8" },
+  export: { x:  -60, z:  194, label: "EXPORT DOCK", tag: "E", col: "#f97316" },
+  hosp:   { x: -150, z: -150, label: "HOSPITAL",    tag: "H", col: "#f43f5e" },
+  prec:   { x:  120, z: -150, label: "PRECINCT",    tag: "P", col: "#60a5fa" },
+};
+const SHOPS = [
+  { name: "Market Laundromat", x: -90, z: 56 },
+  { name: "Corner Deli",       x: -32, z: 88 },
+  { name: "Harbor Liquor",     x:  90, z: 146 },
+  { name: "Sunset Mart",       x: 148, z: -32 },
+];
+const CAR_NAMES = ["SEDAN","COMPACT","HATCH","MINIVAN","PICKUP","SUV","WAGON","OFFROAD","POLICE","TAXI"];
+const CAR_COLORS = [
+  [0.82,0.18,0.20],[0.94,0.75,0.12],[0.18,0.42,0.82],[0.15,0.58,0.42],[0.88,0.45,0.12],
+  [0.88,0.90,0.92],[0.45,0.26,0.72],[0.20,0.48,0.26],[0.42,0.34,0.24],[0.24,0.26,0.32],[0.12,0.16,0.24]
+];
+const PLAYER_COLORS = [
+  [0.95,0.62,0.12],[0.22,0.78,0.96],[0.94,0.32,0.48],[0.24,0.86,0.54],[0.76,0.48,0.98],[0.96,0.88,0.30]
+];
+const WEAP_NAMES = ["FISTS","PISTOL","SMG","SHOTGUN"];
+const PAWN_STOCK = [
+  { i: 0, name: "9mm Pistol", desc: "Reliable sidearm · 12 rd clip", price: 350 },
+  { i: 1, name: "Submachine Gun", desc: "High fire rate · 30 rd clip", price: 1200 },
+  { i: 2, name: "Pump Shotgun", desc: "Heavy close-quarters blast · 6 shells", price: 900 },
+  { i: 3, name: "Ammo Crate", desc: "Refills Pistol, SMG & Shotgun reserves", price: 120 },
+  { i: 4, name: "Kevlar Body Armor", desc: "Restores Armor to 100%", price: 400 },
+];
+
+// ============================================================================
+// WebGL 3D Engine (Zero-Dependency Vertex-Lit + Fog + Night Glow Shader)
+// ============================================================================
+const glCanvas = document.getElementById("gl");
+const lblCanvas = document.getElementById("labels");
+const lblCtx = lblCanvas.getContext("2d");
+const gl = glCanvas.getContext("webgl", { antialias: true, powerPreference: "high-performance" });
+
+const VS = `
+attribute vec3 aPos;
+attribute vec3 aNorm;
+attribute vec4 aCol;
+uniform mat4 uVP;
+uniform mat4 uModel;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform vec3 uAmbCol;
+uniform float uNight;
+varying vec3 vColor;
+varying float vDist;
+void main() {
+  vec4 wp = uModel * vec4(aPos, 1.0);
+  vec3 wn = normalize(mat3(uModel) * aNorm);
+  float ndl = max(dot(wn, uSunDir), 0.0);
+  float emissive = aCol.a; // >0.5 means self-lit (windows at night, lamps, beacons, sirens)
+  vec3 lit = aCol.rgb * (uAmbCol + uSunCol * (0.25 + 0.75 * ndl));
+  vec3 glow = aCol.rgb * (1.15 + 0.4 * uNight);
+  vColor = mix(lit, glow, emissive > 0.5 ? max(uNight, (emissive - 0.5) * 2.0) : 0.0);
+  vec4 cp = uVP * wp;
+  vDist = cp.z;
+  gl_Position = cp;
+}`;
+const FS = `
+precision mediump float;
+uniform vec3 uFogCol;
+uniform float uFogFar;
+varying vec3 vColor;
+varying float vDist;
+void main() {
+  float f = clamp((vDist - 35.0) / (uFogFar - 35.0), 0.0, 1.0);
+  gl_FragColor = vec4(mix(vColor, uFogCol, f * f), 1.0);
+}`;
+
+function compileShader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+const loc = {
+  aPos: gl.getAttribLocation(prog, "aPos"),
+  aNorm: gl.getAttribLocation(prog, "aNorm"),
+  aCol: gl.getAttribLocation(prog, "aCol"),
+  uVP: gl.getUniformLocation(prog, "uVP"),
+  uModel: gl.getUniformLocation(prog, "uModel"),
+  uSunDir: gl.getUniformLocation(prog, "uSunDir"),
+  uSunCol: gl.getUniformLocation(prog, "uSunCol"),
+  uAmbCol: gl.getUniformLocation(prog, "uAmbCol"),
+  uFogCol: gl.getUniformLocation(prog, "uFogCol"),
+  uFogFar: gl.getUniformLocation(prog, "uFogFar"),
+  uNight: gl.getUniformLocation(prog, "uNight"),
+};
+
+class MeshBuilder {
+  constructor() { this.v = []; }
+  quad(p0, p1, p2, p3, n, r, g, b, em = 0) {
+    const push = (p) => this.v.push(p[0], p[1], p[2], n[0], n[1], n[2], r, g, b, em);
+    push(p0); push(p1); push(p2);
+    push(p0); push(p2); push(p3);
+  }
+  box(cx, cy, cz, sx, sy, sz, r, g, b, em = 0) {
+    const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+    const x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
+    this.quad([x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0],[0,1,0], r*1.06, g*1.06, b*1.06, em);
+    this.quad([x0,y0,z0],[x1,y0,z0],[x1,y0,z1],[x0,y0,z1],[0,-1,0], r*0.7, g*0.7, b*0.7, em);
+    this.quad([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],[0,0,1], r, g, b, em);
+    this.quad([x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[0,0,-1], r*0.92, g*0.92, b*0.92, em);
+    this.quad([x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[1,0,0], r*0.86, g*0.86, b*0.86, em);
+    this.quad([x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[-1,0,0], r*0.86, g*0.86, b*0.86, em);
+  }
+  upload() {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.v), gl.STATIC_DRAW);
+    return { buf, count: this.v.length / 10 };
+  }
+}
+
+function drawMesh(mesh, modelMat) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buf);
+  const stride = 40;
+  gl.enableVertexAttribArray(loc.aPos);
+  gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(loc.aNorm);
+  gl.vertexAttribPointer(loc.aNorm, 3, gl.FLOAT, false, stride, 12);
+  gl.enableVertexAttribArray(loc.aCol);
+  gl.vertexAttribPointer(loc.aCol, 4, gl.FLOAT, false, stride, 24);
+  gl.uniformMatrix4fv(loc.uModel, false, modelMat);
+  gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+}
+
+// Matrix math helpers
+function matIdentity() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
+function matMul(a, b) {
+  const o = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+  }
+  return o;
+}
+function matPersp(fovRad, aspect, near, far) {
+  const f = 1 / Math.tan(fovRad / 2), nf = 1 / (near - far);
+  return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+}
+function matLookAt(ex, ey, ez, tx, ty, tz) {
+  let zx = ex - tx, zy = ey - ty, zz = ez - tz;
+  let zl = Math.hypot(zx, zy, zz) || 1; zx /= zl; zy /= zl; zz /= zl;
+  let xx = zz, xy = 0, xz = -zx;
+  let xl = Math.hypot(xx, xz) || 1; xx /= xl; xz /= xl;
+  let yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+  return new Float32Array([
+    xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+    -(xx*ex+xy*ey+xz*ez), -(yx*ex+yy*ey+yz*ez), -(zx*ex+zy*ey+zz*ez), 1
+  ]);
+}
+function matTRS(x, y, z, yaw, sx = 1, sy = 1, sz = 1) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  return new Float32Array([
+    c*sx, 0, -s*sx, 0,
+    0, sy, 0, 0,
+    s*sz, 0, c*sz, 0,
+    x, y, z, 1
+  ]);
+}
+
+// ============================================================================
+// Build Deterministic Open-World City Mesh (Shared Geometry with Server)
+// ============================================================================
+function hash2(ix, iz) {
+  let h = (ix * 374761393 + iz * 668265263) | 0;
+  h = ((h ^ (h >> 13)) * 1274126177) | 0;
+  return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+}
+
+function buildCityMesh() {
+  const m = new MeshBuilder();
+  // Ground base asphalt + coastal harbor water
+  m.box(0, -0.25, 0, 440, 0.5, 420, 0.14, 0.15, 0.17);
+  m.box(0, -1.6, 285, 620, 0.4, 170, 0.06, 0.24, 0.36); // Harbor ocean water
+  m.box(-60, -0.1, 206, 56, 0.6, 36, 0.32, 0.34, 0.36); // Concrete Export Pier
+  m.box(-80, 3.0, 212, 9, 6, 3.6, 0.72, 0.22, 0.18);    // Shipping containers
+  m.box(-42, 3.0, 214, 9, 6, 3.6, 0.18, 0.44, 0.68);
+  m.box(-42, 9.0, 214, 9, 6, 3.6, 0.80, 0.54, 0.16);
+
+  // Grid road markings (yellow double centerlines + white crosswalks)
+  for (let r = -180; r <= 180; r += 60) {
+    for (let t = -195; t <= 195; t += 12) {
+      m.box(t, 0.02, r, 6.0, 0.04, 0.28, 0.85, 0.68, 0.18);
+      if (t < 185) m.box(r, 0.02, t, 0.28, 0.04, 6.0, 0.85, 0.68, 0.18);
+    }
+    // Street lamps along sidewalks
+    for (let s = -150; s <= 150; s += 60) {
+      m.box(r + 9.2, 3.0, s, 0.25, 6.0, 0.25, 0.24, 0.26, 0.30);
+      m.box(r + 8.4, 5.9, s, 1.4, 0.2, 0.35, 0.98, 0.84, 0.52, 0.85);
+    }
+  }
+
+  // City blocks (7x6 blocks between grid roads)
+  for (let bx = -150; bx <= 150; bx += 60) {
+    for (let bz = -150; bz <= 150; bz += 60) {
+      // Sidewalk slab
+      m.box(bx, 0.12, bz, 44, 0.24, 44, 0.44, 0.45, 0.47);
+
+      // Skip courtyard spots for Walt's Lot, Respray, Pawn Kings
+      if (Math.hypot(bx - LANDMARKS.walt.x, bz - LANDMARKS.walt.z) < 28) {
+        m.box(bx, 0.26, bz, 36, 0.08, 36, 0.22, 0.23, 0.25);
+        m.box(bx - 12, 3.2, bz - 10, 12, 6.4, 10, 0.42, 0.32, 0.24);
+        m.box(bx - 12, 6.5, bz - 5, 11, 1.4, 0.4, 0.98, 0.72, 0.12, 0.95); // Neon WALT sign
+        continue;
+      }
+      if (Math.hypot(bx - LANDMARKS.spray.x, bz - LANDMARKS.spray.z) < 34) {
+        m.box(bx + 10, 3.4, bz - 10, 14, 6.8, 12, 0.24, 0.32, 0.44);
+        m.box(bx + 10, 6.9, bz - 3.8, 12, 1.3, 0.4, 0.22, 0.78, 0.98, 0.95); // PAY'N'SPRAY neon
+        continue;
+      }
+
+      const hRnd = hash2(bx, bz);
+      const isDowntown = (Math.abs(bx) <= 60 && bz >= -120 && bz <= 60);
+      const isSunset = (bx >= 60 && bz <= 60);
+      const isHarbor = (bz >= 120);
+
+      // 2-3 varied buildings per block
+      const sub = [[-9.5,-9.5],[9.5,-9.5],[-9.5,9.5],[9.5,9.5]];
+      for (let k = 0; k < 4; k++) {
+        const sx = bx + sub[k][0], sz = bz + sub[k][1];
+        const r2 = hash2(bx + k * 7, bz - k * 13);
+        let bh = isDowntown ? (22 + r2 * 34) : isHarbor ? (7 + r2 * 9) : isSunset ? (8 + r2 * 12) : (10 + r2 * 16);
+        let bw = 15 + r2 * 3.5, bd = 15 + (1 - r2) * 3.5;
+
+        let cr = 0.48, cg = 0.46, cb = 0.44;
+        if (isDowntown) { cr = 0.22 + r2*0.14; cg = 0.28 + r2*0.16; cb = 0.36 + r2*0.18; }
+        else if (isSunset) { cr = 0.78 - r2*0.16; cg = 0.66 - r2*0.14; cb = 0.54 - r2*0.10; }
+        else if (isHarbor) { cr = 0.36 + r2*0.16; cg = 0.38 + r2*0.12; cb = 0.42; }
+        else { cr = 0.56 - r2*0.15; cg = 0.36 + r2*0.12; cb = 0.30 + r2*0.10; } // Market Row brick
+
+        m.box(sx, bh * 0.5 + 0.2, sz, bw, bh, bd, cr, cg, cb);
+        // Roof parapet / AC unit
+        m.box(sx, bh + 0.6, sz, bw * 0.5, 0.9, bd * 0.5, cr * 0.7, cg * 0.7, cb * 0.7);
+
+        // Glowing window bands (emissive 0.75 lights up beautifully at night!)
+        const floors = Math.min(6, Math.floor(bh / 4.8));
+        for (let fl = 1; fl <= floors; fl++) {
+          const wy = fl * 4.4;
+          const lit = hash2(sx * 3 + fl, sz * 5) > 0.32;
+          const wr = lit ? 0.98 : 0.14, wg = lit ? 0.86 : 0.22, wb = lit ? 0.55 : 0.30;
+          const em = lit ? 0.78 : 0.0;
+          m.box(sx, wy, sz, bw + 0.18, 1.35, bd * 0.72, wr, wg, wb, em);
+          m.box(sx, wy, sz, bw * 0.72, 1.35, bd + 0.18, wr, wg, wb, em);
+        }
+      }
+
+      // Palms in Sunset Terrace & Harbor
+      if ((isSunset || isHarbor) && hRnd > 0.35) {
+        const px = bx + 19.5, pz = bz + 19.5;
+        m.box(px, 3.2, pz, 0.55, 6.4, 0.55, 0.44, 0.30, 0.18);
+        m.box(px, 6.6, pz, 4.6, 0.7, 1.2, 0.18, 0.54, 0.22);
+        m.box(px, 6.6, pz, 1.2, 0.7, 4.6, 0.18, 0.54, 0.22);
+      }
+    }
+  }
+
+  // Glowing Landmark Roof Strips
+  m.box(LANDMARKS.hosp.x, 12.5, LANDMARKS.hosp.z, 6, 1.5, 1.5, 0.96, 0.2, 0.25, 0.95);
+  m.box(LANDMARKS.hosp.x, 12.5, LANDMARKS.hosp.z, 1.5, 6, 1.5, 0.96, 0.2, 0.25, 0.95);
+  m.box(LANDMARKS.prec.x, 11.0, LANDMARKS.prec.z, 10, 1.2, 1.2, 0.22, 0.58, 0.98, 0.95);
+  m.box(LANDMARKS.pawn.x, 4.2, LANDMARKS.pawn.z, 6, 1.1, 0.5, 0.16, 0.92, 0.58, 0.95);
+  for (const sh of SHOPS) {
+    m.box(sh.x, 3.8, sh.z, 5.2, 0.8, 0.5, 0.98, 0.56, 0.14, 0.92);
+  }
+  return m.upload();
+}
+
+function buildCarMesh(model, colRgb) {
+  const m = new MeshBuilder();
+  const [r, g, b] = colRgb;
+  // Dimensions per Out on Parole car class
+  const specs = [
+    [2.0, 1.45, 4.5, 0.55], // SEDAN
+    [1.8, 1.38, 3.7, 0.52], // COMPACT
+    [1.85,1.42, 3.9, 0.58], // HATCH
+    [2.05,1.82, 4.8, 0.72], // MINIVAN
+    [2.1, 1.75, 5.0, 0.45], // PICKUP
+    [2.15,1.88, 4.7, 0.68], // SUV
+    [2.0, 1.52, 4.7, 0.68], // WAGON
+    [2.15,1.95, 4.4, 0.60], // OFFROAD
+    [2.05,1.50, 4.7, 0.56], // POLICE
+    [2.0, 1.48, 4.6, 0.56], // TAXI
+  ][model] || [2.0,1.45,4.5,0.55];
+  const [w, h, l, cabRatio] = specs;
+  // Lower chassis
+  m.box(0, 0.58, 0, w, 0.64, l, r, g, b);
+  // Cabin
+  const cabLen = l * cabRatio;
+  const cabZ = model === 4 ? 0.35 : -0.15;
+  const cr = model === 8 ? 0.94 : r * 0.92;
+  const cg = model === 8 ? 0.95 : g * 0.92;
+  const cb = model === 8 ? 0.96 : b * 0.92;
+  m.box(0, 0.9 + (h - 0.85) * 0.5, cabZ, w * 0.84, h - 0.82, cabLen, cr, cg, cb);
+  // Windshield & rear glass
+  m.box(0, 0.9 + (h - 0.85) * 0.5, cabZ, w * 0.87, (h - 0.92) * 0.68, cabLen * 0.82, 0.14, 0.22, 0.32);
+  // 4 Wheels
+  const wx = w * 0.48, wz = l * 0.32;
+  for (const sx of [-wx, wx]) for (const sz of [-wz, wz]) {
+    m.box(sx, 0.36, sz, 0.32, 0.70, 0.70, 0.10, 0.11, 0.13);
+  }
+  // Headlights (+Z front) & Taillights (-Z rear)
+  m.box(-w*0.32, 0.60,  l*0.505, 0.42, 0.22, 0.08, 1.0, 0.96, 0.78, 0.95);
+  m.box( w*0.32, 0.60,  l*0.505, 0.42, 0.22, 0.08, 1.0, 0.96, 0.78, 0.95);
+  m.box(-w*0.32, 0.60, -l*0.505, 0.42, 0.20, 0.08, 0.98, 0.14, 0.14, 0.92);
+  m.box( w*0.32, 0.60, -l*0.505, 0.42, 0.20, 0.08, 0.98, 0.14, 0.14, 0.92);
+  // Police lightbar or Taxi roof sign
+  if (model === 8) {
+    m.box(-0.32, h + 0.14, cabZ, 0.55, 0.20, 0.28, 1.0, 0.12, 0.15, 0.98);
+    m.box( 0.32, h + 0.14, cabZ, 0.55, 0.20, 0.28, 0.12, 0.55, 1.0, 0.98);
+  } else if (model === 9) {
+    m.box(0, h + 0.14, cabZ, 0.68, 0.22, 0.26, 1.0, 0.85, 0.18, 0.92);
+  }
+  return m.upload();
+}
+
+function buildPersonMesh(shirtRgb, pantsRgb, isCop = false) {
+  const m = new MeshBuilder();
+  m.box(-0.14, 0.42, 0, 0.20, 0.82, 0.22, pantsRgb[0], pantsRgb[1], pantsRgb[2]);
+  m.box( 0.14, 0.42, 0, 0.20, 0.82, 0.22, pantsRgb[0], pantsRgb[1], pantsRgb[2]);
+  m.box(0, 1.12, 0, 0.52, 0.68, 0.28, shirtRgb[0], shirtRgb[1], shirtRgb[2]);
+  m.box(-0.34, 1.08, 0.04, 0.16, 0.58, 0.18, shirtRgb[0]*0.9, shirtRgb[1]*0.9, shirtRgb[2]*0.9);
+  m.box( 0.34, 1.08, 0.18, 0.16, 0.20, 0.56, shirtRgb[0]*0.9, shirtRgb[1]*0.9, shirtRgb[2]*0.9);
+  m.box(0, 1.64, 0, 0.32, 0.34, 0.32, 0.86, 0.68, 0.54);
+  if (isCop) m.box(0, 1.84, 0.04, 0.36, 0.14, 0.38, 0.10, 0.18, 0.34);
+  // Gun silhouette in right hand
+  m.box(0.34, 1.12, 0.52, 0.09, 0.12, 0.42, 0.15, 0.16, 0.18);
+  return m.upload();
+}
+
+function buildUnitBoxMesh(r, g, b, em = 0.95) {
+  const m = new MeshBuilder();
+  m.box(0, 0, 0, 1, 1, 1, r, g, b, em);
+  return m.upload();
+}
+
+const cityMesh = buildCityMesh();
+const carMeshCache = new Map();
+function getCarMesh(model, colorIdx) {
+  const key = model + "_" + colorIdx;
+  if (!carMeshCache.has(key)) {
+    const col = model === 8 ? CAR_COLORS[10] : model === 9 ? CAR_COLORS[1] : CAR_COLORS[colorIdx % CAR_COLORS.length];
+    carMeshCache.set(key, buildCarMesh(model, col));
+  }
+  return carMeshCache.get(key);
+}
+const playerMeshes = PLAYER_COLORS.map(c => buildPersonMesh(c, [0.16, 0.18, 0.24], false));
+const copMesh = buildPersonMesh([0.14, 0.28, 0.56], [0.10, 0.12, 0.18], true);
+const swatMesh = buildPersonMesh([0.12, 0.14, 0.18], [0.10, 0.11, 0.14], true);
+const heliBodyMesh = (() => {
+  const m = new MeshBuilder();
+  m.box(0, 0, 0, 2.2, 1.7, 5.4, 0.12, 0.16, 0.24);
+  m.box(0, 0.1, -4.4, 0.6, 0.6, 4.2, 0.16, 0.20, 0.28);
+  m.box(0, 0.9, -6.2, 0.2, 1.4, 0.8, 0.92, 0.94, 0.96);
+  m.box(0, -0.7, 1.8, 0.7, 0.5, 0.7, 1.0, 0.98, 0.82, 0.98);
+  return m.upload();
+})();
+const heliRotorMesh = (() => {
+  const m = new MeshBuilder();
+  m.box(0, 0, 0, 10.5, 0.12, 0.35, 0.14, 0.16, 0.18);
+  m.box(0, 0, 0, 0.35, 0.12, 10.5, 0.14, 0.16, 0.18);
+  return m.upload();
+})();
+const beaconGold = buildUnitBoxMesh(0.98, 0.76, 0.12, 0.98);
+const beaconCyan = buildUnitBoxMesh(0.22, 0.82, 0.98, 0.95);
+const beaconGreen = buildUnitBoxMesh(0.16, 0.92, 0.56, 0.95);
+const tracerMesh = buildUnitBoxMesh(1.0, 0.86, 0.32, 1.0);
+const boomMesh = buildUnitBoxMesh(1.0, 0.42, 0.08, 1.0);
+const redLightMesh = buildUnitBoxMesh(1.0, 0.15, 0.15, 1.0);
+const greenLightMesh = buildUnitBoxMesh(0.15, 0.96, 0.42, 1.0);
+const yellowLightMesh = buildUnitBoxMesh(1.0, 0.80, 0.12, 1.0);
+const spotMesh = buildUnitBoxMesh(0.92, 0.96, 1.0, 0.95);
+
+// ============================================================================
+// Procedural WebAudio Engine (Engines, Sirens, Gunshots, Explosions, Radio!)
+// ============================================================================
+let actx = null, engineOsc = null, engineGain = null, sirenOsc = null, sirenGain = null;
+let radioMode = 0; // 0=OFF, 1=PAROLE FM, 2=HARBOR FUNK, 3=MIDNIGHT SYNTH
+const RADIO_NAMES = ["RADIO OFF", "PAROLE FM", "HARBOR FUNK", "MIDNIGHT SYNTH"];
+let radioStep = 0, radioTimer = 0;
+
+function initAudio() {
+  if (actx) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  actx = new AC();
+  engineOsc = actx.createOscillator();
+  engineOsc.type = "sawtooth";
+  engineGain = actx.createGain();
+  engineGain.gain.value = 0;
+  const lp = actx.createBiquadFilter();
+  lp.type = "lowpass"; lp.frequency.value = 260;
+  engineOsc.connect(lp); lp.connect(engineGain); engineGain.connect(actx.destination);
+  engineOsc.start();
+
+  sirenOsc = actx.createOscillator();
+  sirenOsc.type = "triangle";
+  sirenGain = actx.createGain();
+  sirenGain.gain.value = 0;
+  sirenOsc.connect(sirenGain); sirenGain.connect(actx.destination);
+  sirenOsc.start();
+}
+
+function playSfx(kind) {
+  if (!actx) return;
+  const t = actx.currentTime;
+  if (kind === "shot" || kind === "shotgun" || kind === "boom") {
+    const dur = kind === "boom" ? 0.55 : kind === "shotgun" ? 0.22 : 0.11;
+    const len = Math.floor(actx.sampleRate * dur);
+    const buf = actx.createBuffer(1, len, actx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
+    const src = actx.createBufferSource(); src.buffer = buf;
+    const flt = actx.createBiquadFilter(); flt.type = "lowpass";
+    flt.frequency.value = kind === "boom" ? 420 : kind === "shotgun" ? 1200 : 2100;
+    const g = actx.createGain(); g.gain.setValueAtTime(kind === "boom" ? 0.35 : 0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(flt); flt.connect(g); g.connect(actx.destination);
+    src.start(t);
+  } else if (kind === "cash" || kind === "horn") {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = kind === "horn" ? "sawtooth" : "sine";
+    o.frequency.setValueAtTime(kind === "horn" ? 310 : 880, t);
+    if (kind === "cash") o.frequency.setValueAtTime(1320, t + 0.08);
+    g.gain.setValueAtTime(0.14, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + (kind === "horn" ? 0.32 : 0.24));
+    o.connect(g); g.connect(actx.destination);
+    o.start(t); o.stop(t + 0.35);
+  }
+}
+
+function tickAudio(dt) {
+  if (!actx) return;
+  const t = actx.currentTime;
+  if (myCarIdx >= 0 && world.cars[myCarIdx]) {
+    const spd = Math.abs(localCar.speed);
+    engineOsc.frequency.setTargetAtTime(52 + spd * 6.5, t, 0.05);
+    engineGain.gain.setTargetAtTime(0.05 + Math.min(0.06, spd * 0.0025), t, 0.08);
+  } else {
+    engineGain.gain.setTargetAtTime(0, t, 0.08);
+  }
+  const anySiren = (me && me.ht > 0) || world.cars.some(c => c[11] === 1 && Math.hypot(c[3]-local.x, c[4]-local.z) < 60);
+  if (anySiren) {
+    const freq = 660 + Math.sin(t * 6.5) * 230;
+    sirenOsc.frequency.setTargetAtTime(freq, t, 0.04);
+    sirenGain.gain.setTargetAtTime(0.032, t, 0.08);
+  } else {
+    sirenGain.gain.setTargetAtTime(0, t, 0.08);
+  }
+
+  // Procedural Synth Car Radio
+  if (radioMode > 0 && myCarIdx >= 0) {
+    radioTimer -= dt;
+    if (radioTimer <= 0) {
+      radioTimer = radioMode === 2 ? 0.22 : 0.28;
+      const scales = [
+        [],
+        [220, 261.6, 293.7, 329.6, 392.0, 329.6, 293.7, 261.6],
+        [146.8, 174.6, 220.0, 261.6, 196.0, 220.0, 293.7, 220.0],
+        [196.0, 233.1, 293.7, 349.2, 392.0, 349.2, 293.7, 233.1],
+      ][radioMode];
+      const f = scales[radioStep++ % scales.length];
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = radioMode === 3 ? "triangle" : "square";
+      o.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.035, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t); o.stop(t + 0.23);
+    }
+  }
+}
+
+// ============================================================================
+// Game State, Networking & Sync
+// ============================================================================
+let ws = null, myId = -1, joined = false;
+let me = null, myCarIdx = -1;
+let world = {
+  hr: 16.5, lp: 0, mi: 0, ms: 0, mt: "WALT'S BOARD", mo: "Visit Walt's Lot (W) to start a job",
+  mx: LANDMARKS.walt.x, mz: LANDMARKS.walt.z, mc: -1,
+  players: [], cars: [], cops: [], heli: [0,0,30,0,0,0,0], pickups: [], sr: 15
+};
+const local = { x: -120, y: 0, z: -21, vy: 0, yaw: 0, pitch: -0.08, stance: 0, weap: 1 };
+const localCar = { x: -120, z: -21, yaw: 0, speed: 0, steer: 0 };
+const fxShots = [];
+const fxBooms = [];
+let camMode = 0; // 0=3rd person, 1=hood/first-person, 2=classic top-down GTA
+let controlMode = "AUTO"; // AUTO | TOUCH | PC
+let isTouchDevice = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+let contextAction = null;
+
+function insideBuildingClient(x, z, pad) {
+  if (z > 186) return false;
+  if (Math.hypot(x - LANDMARKS.walt.x, z - LANDMARKS.walt.z) < 16) return false;
+  if (Math.hypot(x - LANDMARKS.spray.x, z - LANDMARKS.spray.z) < 15) return false;
+  if (Math.hypot(x - LANDMARKS.pawn.x, z - LANDMARKS.pawn.z) < 12) return false;
+  const rx = Math.abs(x - Math.round(x / 60) * 60);
+  const rz = Math.abs(z - Math.round(z / 60) * 60);
+  return rx > (10.8 - pad) && rz > (10.8 - pad) && Math.abs(x) < 208 && z > -208 && z < 185;
+}
+
+function resolveCollision(obj, pad) {
+  obj.x = Math.max(-204, Math.min(204, obj.x));
+  obj.z = Math.max(-204, Math.min(204, obj.z));
+  if (!insideBuildingClient(obj.x, obj.z, pad)) return false;
+  const cx = Math.round(obj.x / 60) * 60;
+  const cz = Math.round(obj.z / 60) * 60;
+  const dx = obj.x - cx, dz = obj.z - cz;
+  const lim = 10.7 - pad;
+  if (Math.abs(dx) < Math.abs(dz)) obj.x = cx + (dx >= 0 ? lim : -lim);
+  else obj.z = cz + (dz >= 0 ? lim : -lim);
+  return true;
+}
+
+function connectWs(name) {
+  const proto = location.protocol === "https:" ? "wss://" : "ws://";
+  const url = location.host ? (proto + location.host + "/ws") : "ws://192.168.4.1/ws";
+  ws = new WebSocket(url);
+  ws.onopen = () => {
+    document.getElementById("netBadge").textContent = "SYNC";
+    document.getElementById("netBadge").style.color = "#34d399";
+    ws.send(JSON.stringify({ t: "join", n: name }));
+  };
+  ws.onclose = () => {
+    document.getElementById("netBadge").textContent = "RECONNECT";
+    document.getElementById("netBadge").style.color = "#f87171";
+    setTimeout(() => { if (joined) connectWs(name); }, 2000);
+  };
+  ws.onmessage = (ev) => {
+    let d;
+    try { d = JSON.parse(ev.data); } catch { return; }
+    if (d.t === "you") {
+      myId = d.id;
+    } else if (d.t === "s") {
+      world.hr = d.hr; world.lp = d.lp;
+      world.mi = d.mi; world.ms = d.ms; world.mt = d.mt; world.mo = d.mo;
+      world.mx = d.mx; world.mz = d.mz; world.mc = d.mc;
+      world.players = d.p || [];
+      world.cars = d.c || [];
+      world.cops = d.cp || [];
+      world.heli = d.h || [0,0,30,0,0,0,0];
+      world.pickups = d.pk || [];
+      world.sr = d.sr ?? 15;
+      const srvMe = world.players.find(p => p.i === myId);
+      if (srvMe) {
+        const prevCar = myCarIdx;
+        const wasAlive = !me || me.al === 1;
+        me = srvMe;
+        myCarIdx = srvMe.ci;
+        local.weap = srvMe.w;
+        if (wasAlive && srvMe.al === 0) {
+          showBig(srvMe.dk === 2 ? "BUSTED" : "WASTED", srvMe.dk === 2 ? "blue" : "red");
+        }
+        if (!wasAlive && srvMe.al === 1) {
+          local.x = srvMe.x; local.z = srvMe.z; local.y = 0;
+        }
+        if (prevCar !== myCarIdx) {
+          if (myCarIdx >= 0) {
+            const c = world.cars.find(v => v[0] === myCarIdx);
+            if (c) { localCar.x = c[3]; localCar.z = c[4]; localCar.yaw = c[5]; localCar.speed = c[6]; localCar.steer = 0; }
+          } else {
+            local.x = srvMe.x; local.z = srvMe.z; local.y = 0;
+          }
+        }
+        updateHud();
+      }
+    } else if (d.t === "shot") {
+      fxShots.push({ ax: d.ax, ay: d.ay, az: d.az, bx: d.bx, by: d.by, bz: d.bz, ttl: 0.11 });
+      playSfx(d.w === 3 ? "shotgun" : "shot");
+    } else if (d.t === "boom") {
+      fxBooms.push({ x: d.x, z: d.z, ttl: 0.75 });
+      playSfx("boom");
+    } else if (d.t === "msg") {
+      if (d.m) showToast(d.m);
+      if (d.b) showBig(d.b, d.b === "BUSTED" ? "blue" : d.b === "JOB BLOWN" ? "red" : "");
+    } else if (d.t === "horn") {
+      playSfx("horn");
+    } else if (d.t === "pk" && d.p === myId) {
+      playSfx("cash");
+    }
+  };
+}
+
+function sendMsg(obj) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+}
+
+// ============================================================================
+// Controls: PC Keyboard/Mouse + Gamepad + Tablet/Phone Multi-Touch
+// ============================================================================
+const keys = {};
+let mouseFire = false, touchFire = false, touchGas = false, touchBrake = false, touchDrift = false;
+const stick = { active: false, id: null, dx: 0, dy: 0 };
+const lookTouch = { active: false, id: null, lx: 0, ly: 0 };
+
+function applyControlModeUI() {
+  const showTouch = controlMode === "TOUCH" || (controlMode === "AUTO" && isTouchDevice);
+  document.getElementById("touchLayer").classList.toggle("active", showTouch);
+  document.getElementById("ctrlModeBtn").textContent = controlMode;
+  document.getElementById("drivePedals").classList.toggle("show", showTouch && myCarIdx >= 0);
+  document.getElementById("btnJump").textContent = myCarIdx >= 0 ? "DRFT" : "JUMP";
+}
+
+function toggleControlMode() {
+  controlMode = controlMode === "AUTO" ? "TOUCH" : controlMode === "TOUCH" ? "PC" : "AUTO";
+  applyControlModeUI();
+}
+
+window.addEventListener("keydown", (e) => {
+  if (!joined || !document.getElementById("shopModal").classList.contains("hidden")) {
+    if (e.code === "Escape") closeModals();
+    return;
+  }
+  keys[e.code] = true;
+  if (e.code === "KeyF") { sendMsg({ t: "car" }); }
+  else if (e.code === "KeyR") { sendMsg({ t: "rel" }); showToast("Reloading..."); }
+  else if (e.code === "KeyQ") cycleWeapon(-1);
+  else if (e.code === "KeyE") cycleWeapon(1);
+  else if (e.code === "Digit1") selectWeapon(0);
+  else if (e.code === "Digit2") selectWeapon(1);
+  else if (e.code === "Digit3") selectWeapon(2);
+  else if (e.code === "Digit4") selectWeapon(3);
+  else if (e.code === "KeyC") local.stance = local.stance ? 0 : 1;
+  else if (e.code === "KeyH") { sendMsg({ t: "horn" }); playSfx("horn"); }
+  else if (e.code === "KeyV") cycleCamera();
+  else if (e.code === "KeyM") toggleMap();
+  else if (e.code === "KeyB") triggerContextAction();
+  else if (e.code === "KeyT") skipWorldTime();
+  else if (e.code === "Tab") { e.preventDefault(); cycleRadio(); }
+  else if (e.code === "Escape") closeModals();
+});
+window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+glCanvas.addEventListener("mousedown", (e) => {
+  if (!joined || !document.getElementById("mapModal").classList.contains("hidden") || !document.getElementById("shopModal").classList.contains("hidden")) return;
+  initAudio();
+  if (controlMode !== "TOUCH" && !isTouchDevice && document.pointerLockElement !== glCanvas) {
+    glCanvas.requestPointerLock?.();
+  }
+  if (e.button === 0) mouseFire = true;
+});
+window.addEventListener("mouseup", (e) => { if (e.button === 0) mouseFire = false; });
+window.addEventListener("mousemove", (e) => {
+  if (document.pointerLockElement === glCanvas) {
+    local.yaw -= e.movementX * 0.0026;
+    local.pitch = Math.max(-0.85, Math.min(0.65, local.pitch - e.movementY * 0.0022));
+  }
+});
+
+// Multi-Touch Joystick & Drag-Look Setup for Tablets & Phones
+const stickZone = document.getElementById("stickZone");
+const stickKnob = document.getElementById("stickKnob");
+stickZone.addEventListener("touchstart", (e) => {
+  e.preventDefault(); initAudio();
+  const t = e.changedTouches[0];
+  stick.active = true; stick.id = t.identifier;
+  updateStick(t.clientX, t.clientY);
+}, { passive: false });
+stickZone.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (t.identifier === stick.id) updateStick(t.clientX, t.clientY);
+}, { passive: false });
+function resetStick(e) {
+  for (const t of e.changedTouches) if (t.identifier === stick.id) {
+    stick.active = false; stick.id = null; stick.dx = 0; stick.dy = 0;
+    stickKnob.style.transform = "translate(0px,0px)";
+  }
+}
+stickZone.addEventListener("touchend", resetStick);
+stickZone.addEventListener("touchcancel", resetStick);
+function updateStick(cx, cy) {
+  const r = stickZone.getBoundingClientRect();
+  const mx = r.left + r.width / 2, my = r.top + r.height / 2;
+  let dx = (cx - mx) / 52, dy = (cy - my) / 52;
+  const len = Math.hypot(dx, dy);
+  if (len > 1) { dx /= len; dy /= len; }
+  stick.dx = dx; stick.dy = dy;
+  stickKnob.style.transform = `translate(${dx * 42}px, ${dy * 42}px)`;
+}
+
+const lookZone = document.getElementById("lookZone");
+lookZone.addEventListener("touchstart", (e) => {
+  e.preventDefault(); initAudio();
+  const t = e.changedTouches[0];
+  lookTouch.active = true; lookTouch.id = t.identifier; lookTouch.lx = t.clientX; lookTouch.ly = t.clientY;
+}, { passive: false });
+lookZone.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (t.identifier === lookTouch.id) {
+    local.yaw -= (t.clientX - lookTouch.lx) * 0.0052;
+    local.pitch = Math.max(-0.85, Math.min(0.65, local.pitch - (t.clientY - lookTouch.ly) * 0.0038));
+    lookTouch.lx = t.clientX; lookTouch.ly = t.clientY;
+  }
+}, { passive: false });
+lookZone.addEventListener("touchend", (e) => {
+  for (const t of e.changedTouches) if (t.identifier === lookTouch.id) lookTouch.active = false;
+});
+
+function bindTouchBtn(id, onDown, onUp) {
+  const el = document.getElementById(id);
+  el.addEventListener("touchstart", (e) => { e.preventDefault(); initAudio(); el.classList.add("pressed"); onDown(e); }, { passive: false });
+  el.addEventListener("touchend", (e) => { e.preventDefault(); el.classList.remove("pressed"); if (onUp) onUp(e); }, { passive: false });
+  el.addEventListener("touchcancel", () => { el.classList.remove("pressed"); if (onUp) onUp(); });
+  el.addEventListener("mousedown", () => { initAudio(); onDown(); });
+  el.addEventListener("mouseup", () => { if (onUp) onUp(); });
+}
+bindTouchBtn("btnFire", () => { touchFire = true; }, () => { touchFire = false; });
+bindTouchBtn("btnCar", () => sendMsg({ t: "car" }));
+bindTouchBtn("btnJump", () => { if (myCarIdx >= 0) touchDrift = true; else if (local.y <= 0.05) local.vy = 6.2; }, () => { touchDrift = false; });
+bindTouchBtn("btnWeap", () => cycleWeapon(1));
+bindTouchBtn("btnReload", () => { sendMsg({ t: "rel" }); showToast("Reloading..."); });
+bindTouchBtn("btnHorn", () => { sendMsg({ t: "horn" }); playSfx("horn"); });
+bindTouchBtn("btnCrouch", () => { local.stance = local.stance ? 0 : 1; });
+bindTouchBtn("btnAct", () => triggerContextAction());
+bindTouchBtn("btnGas", () => { touchGas = true; }, () => { touchGas = false; });
+bindTouchBtn("btnBrake", () => { touchBrake = true; }, () => { touchBrake = false; });
+
+function selectWeapon(w) {
+  if (!me || !(me.om & (1 << w))) return;
+  local.weap = w;
+}
+function cycleWeapon(dir) {
+  if (!me) return;
+  for (let step = 1; step <= 4; step++) {
+    const w = (local.weap + dir * step + 4) % 4;
+    if (me.om & (1 << w)) { local.weap = w; return; }
+  }
+}
+function cycleCamera() {
+  camMode = (camMode + 1) % 3;
+  showToast(["3rd Person Camera", "Hood / First-Person View", "Classic Top-Down Camera"][camMode]);
+}
+function cycleRadio() {
+  radioMode = (radioMode + 1) % 4;
+  document.getElementById("radioText").textContent = RADIO_NAMES[radioMode];
+  showToast("Car Radio: " + RADIO_NAMES[radioMode]);
+}
+function skipWorldTime() {
+  sendMsg({ t: "time" });
+  showToast("Synced city clock +4 hours");
+}
+
+// ============================================================================
+// UI Helpers, Context Actions, Shop & Map
+// ============================================================================
+let bannerTimer = 0, toastTimer = 0;
+function showBig(text, cls = "") {
+  const el = document.getElementById("bigBanner");
+  el.textContent = text;
+  el.className = "big-banner show " + cls;
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+function showToast(text) {
+  const el = document.getElementById("toastMsg");
+  el.textContent = text;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+function enterCity() {
+  initAudio();
+  const n = (document.getElementById("nameInput").value || "Parolee").trim();
+  joined = true;
+  document.getElementById("joinModal").classList.add("hidden");
+  applyControlModeUI();
+  connectWs(n);
+}
+
+function closeModals() {
+  document.getElementById("shopModal").classList.add("hidden");
+  document.getElementById("mapModal").classList.add("hidden");
+}
+
+function openShop() {
+  if (document.pointerLockElement) document.exitPointerLock?.();
+  const list = document.getElementById("shopList");
+  list.innerHTML = "";
+  for (const it of PAWN_STOCK) {
+    const row = document.createElement("div");
+    row.className = "shop-item";
+    row.innerHTML = `<div><div style="font-weight:700">${it.name}</div><div style="font-size:11px;color:var(--dim)">${it.desc}</div></div>
+      <button class="btn-go" style="min-height:36px;font-size:12px;padding:0 12px" type="button" onclick="buyShop(${it.i})">$${it.price}</button>`;
+    list.appendChild(row);
+  }
+  document.getElementById("shopModal").classList.remove("hidden");
+}
+function buyShop(idx) {
+  sendMsg({ t: "act", i: idx });
+  playSfx("cash");
+}
+
+function toggleMap() {
+  const el = document.getElementById("mapModal");
+  const open = el.classList.contains("hidden");
+  closeModals();
+  if (open) {
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    el.classList.remove("hidden");
+    drawCityMap(document.getElementById("fullMap"), false);
+  }
+}
+
+function evaluateContextAction() {
+  const px = myCarIdx >= 0 ? localCar.x : local.x;
+  const pz = myCarIdx >= 0 ? localCar.z : local.z;
+  contextAction = null;
+  if (Math.hypot(px - LANDMARKS.walt.x, pz - LANDMARKS.walt.z) < 12 && world.ms === 0) {
+    contextAction = { label: `START WALT JOB: ${world.mt} (B)`, fn: () => sendMsg({ t: "act" }) };
+  } else if (Math.hypot(px - LANDMARKS.pawn.x, pz - LANDMARKS.pawn.z) < 10 && myCarIdx < 0) {
+    contextAction = { label: "OPEN PAWN KINGS SHOP (B)", fn: () => openShop() };
+  } else if (myCarIdx >= 0 && Math.hypot(px - LANDMARKS.export.x, pz - LANDMARKS.export.z) < 16 && world.ms === 0) {
+    contextAction = { label: "SELL STOLEN CAR AT EXPORT DOCKS (B)", fn: () => sendMsg({ t: "act" }) };
+  } else {
+    for (let i = 0; i < SHOPS.length; i++) {
+      if (Math.hypot(px - SHOPS[i].x, pz - SHOPS[i].z) < 10 && (world.sr & (1 << i))) {
+        contextAction = { label: `ROB ${SHOPS[i].name.toUpperCase()} (B)`, fn: () => sendMsg({ t: "act" }) };
+        break;
+      }
+    }
+  }
+  const btn = document.getElementById("contextCta");
+  if (contextAction) {
+    btn.textContent = contextAction.label;
+    btn.classList.add("show");
+  } else {
+    btn.classList.remove("show");
+  }
+}
+function triggerContextAction() {
+  if (contextAction) contextAction.fn();
+  else sendMsg({ t: "act" });
+}
+
+function districtAt(x, z) {
+  if (z > 120) return "HARBOR ROW";
+  if (z < -120) return "CIVIC PRECINCT";
+  if (Math.abs(x) <= 60) return "DOWNTOWN CORE";
+  if (x < -60) return "MARKET ROW";
+  return "SUNSET TERRACE";
+}
+
+function updateHud() {
+  if (!me) return;
+  document.getElementById("cashText").textContent = "$" + me.$;
+  const stEl = document.getElementById("starsText");
+  let sHtml = "";
+  for (let i = 0; i < 5; i++) sHtml += `<span class="${i < me.ht ? 'on' : ''}">★</span>`;
+  stEl.innerHTML = sHtml;
+  stEl.classList.toggle("hot", me.ht >= 2);
+  document.getElementById("hpBar").style.width = Math.max(0, Math.min(100, me.hp)) + "%";
+  document.getElementById("arBar").style.width = Math.max(0, Math.min(100, me.ar)) + "%";
+  document.getElementById("weapName").textContent = WEAP_NAMES[local.weap] || "FISTS";
+  document.getElementById("ammoText").textContent = local.weap === 0 ? "MELEE" : `${me.cl} / ${me.rs}`;
+  document.getElementById("missionTitle").textContent = world.ms > 0 ? world.mt : "WALT'S BOARD";
+  document.getElementById("missionObj").textContent = world.mo;
+  const hh = Math.floor(world.hr), mm = Math.floor((world.hr - hh) * 60);
+  document.getElementById("clockText").textContent = `${String(hh).padStart(2,"0")}:${String(mm).padStart(2,"0")}`;
+  const px = myCarIdx >= 0 ? localCar.x : local.x, pz = myCarIdx >= 0 ? localCar.z : local.z;
+  document.getElementById("districtName").textContent = districtAt(px, pz);
+
+  const sp = document.getElementById("speedo");
+  if (myCarIdx >= 0) {
+    const c = world.cars.find(v => v[0] === myCarIdx);
+    sp.classList.add("show");
+    document.getElementById("carNameText").textContent = c ? CAR_NAMES[c[1]] : "CAR";
+    document.getElementById("speedText").textContent = Math.round(Math.abs(localCar.speed) * 4.2) + " KM/H";
+    document.getElementById("carHpText").textContent = c ? Math.max(0, Math.round(c[8] / 10)) + "%" : "100%";
+  } else {
+    sp.classList.remove("show");
+  }
+  applyControlModeUI();
+}
+
+function drawCityMap(canvas, isRadar) {
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+  ctx.fillStyle = "#0b0f17";
+  ctx.fillRect(0, 0, W, H);
+
+  const px = myCarIdx >= 0 ? localCar.x : local.x;
+  const pz = myCarIdx >= 0 ? localCar.z : local.z;
+  const scale = isRadar ? 0.55 : (W / 440);
+  const toScreen = (wx, wz) => isRadar
+    ? [W/2 + (wx - px) * scale, H/2 + (wz - pz) * scale]
+    : [W/2 + wx * scale, H/2 + wz * scale];
+
+  // Waterline
+  const [, wy] = toScreen(0, 205);
+  ctx.fillStyle = "#0b3048";
+  ctx.fillRect(0, wy, W, H - wy);
+
+  // Roads
+  ctx.strokeStyle = "#262f40";
+  ctx.lineWidth = Math.max(3, 12 * scale);
+  for (let r = -180; r <= 180; r += 60) {
+    const [x1, y1] = toScreen(-200, r), [x2, y2] = toScreen(200, r);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    const [x3, y3] = toScreen(r, -200), [x4, y4] = toScreen(r, 195);
+    ctx.beginPath(); ctx.moveTo(x3, y3); ctx.lineTo(x4, y4); ctx.stroke();
+  }
+
+  // Landmarks & Shops
+  ctx.font = "bold 10px monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const lm of Object.values(LANDMARKS)) {
+    const [sx, sy] = toScreen(lm.x, lm.z);
+    ctx.fillStyle = lm.col;
+    ctx.beginPath(); ctx.arc(sx, sy, isRadar ? 5 : 7, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#080a0f";
+    ctx.fillText(lm.tag, sx, sy + 0.5);
+  }
+  for (let i = 0; i < SHOPS.length; i++) {
+    const [sx, sy] = toScreen(SHOPS[i].x, SHOPS[i].z);
+    ctx.fillStyle = (world.sr & (1 << i)) ? "#fb923c" : "#475569";
+    ctx.fillRect(sx - 3, sy - 3, 6, 6);
+  }
+
+  // Active Mission Beacon
+  const [mx, my] = toScreen(world.mx, world.mz);
+  ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(mx, my, isRadar ? 7 : 10, 0, Math.PI * 2); ctx.stroke();
+
+  // Cars & Cops
+  for (const c of world.cars) {
+    const [sx, sy] = toScreen(c[3], c[4]);
+    ctx.fillStyle = c[1] === 8 ? "#38bdf8" : c[0] === world.mc ? "#fbbf24" : "#64748b";
+    ctx.fillRect(sx - 2, sy - 2, 4, 4);
+  }
+  for (const cp of world.cops) {
+    const [sx, sy] = toScreen(cp[1], cp[2]);
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath(); ctx.arc(sx, sy, 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+  if (world.heli[0]) {
+    const [sx, sy] = toScreen(world.heli[1], world.heli[3]);
+    ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(sx-6, sy); ctx.lineTo(sx+6, sy); ctx.moveTo(sx, sy-6); ctx.lineTo(sx, sy+6); ctx.stroke();
+  }
+
+  // Players
+  for (const p of world.players) {
+    const [sx, sy] = toScreen(p.i === myId ? px : p.x, p.i === myId ? pz : p.z);
+    ctx.fillStyle = p.i === myId ? "#ffffff" : "#34d399";
+    ctx.beginPath(); ctx.arc(sx, sy, p.i === myId ? 4.5 : 3.5, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+// ============================================================================
+// Main Simulation & 3D Render Loop
+// ============================================================================
+let lastFrame = performance.now(), lastSyncSent = 0, lastShotClient = 0;
+
+function readGamepad() {
+  const gp = navigator.getGamepads?.()[0];
+  if (!gp) return { mx: 0, my: 0, lx: 0, ly: 0, fire: false, gas: 0, brk: 0 };
+  const dz = (v) => Math.abs(v) > 0.16 ? v : 0;
+  return {
+    mx: dz(gp.axes[0] || 0), my: dz(gp.axes[1] || 0),
+    lx: dz(gp.axes[2] || 0), ly: dz(gp.axes[3] || 0),
+    fire: !!(gp.buttons[7]?.pressed || gp.buttons[0]?.pressed),
+    gas: gp.buttons[7]?.value || 0, brk: gp.buttons[6]?.value || 0
+  };
+}
+
+function tickLocal(dt, now) {
+  if (!joined || (me && me.al === 0)) return;
+  const gp = readGamepad();
+  local.yaw -= gp.lx * dt * 2.4;
+  local.pitch = Math.max(-0.85, Math.min(0.65, local.pitch - gp.ly * dt * 1.8));
+
+  const moveX = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + stick.dx + gp.mx;
+  const moveY = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) - stick.dy - gp.my;
+
+  if (myCarIdx >= 0) {
+    // Arcade GTA Vehicle Physics (Smooth steering + handbrake drift)
+    let throttle = moveY;
+    if (touchGas) throttle = 1;
+    if (touchBrake) throttle = -1;
+    if (gp.gas > 0.1) throttle = gp.gas;
+    if (gp.brk > 0.1) throttle = -gp.brk;
+
+    const handbrake = keys.Space || touchDrift;
+    const accel = throttle >= 0 ? 18.0 : 22.0;
+    localCar.speed += throttle * accel * dt;
+    localCar.speed *= Math.pow(handbrake ? 0.14 : 0.42, dt);
+    localCar.speed = Math.max(-13, Math.min(31, localCar.speed));
+
+    const steerRate = (handbrake ? 3.2 : 2.1) * Math.min(1, Math.abs(localCar.speed) / 4.5);
+    const dirSign = localCar.speed >= 0 ? 1 : -1;
+    localCar.steer = Math.max(-0.65, Math.min(0.65, -moveX * 0.65));
+    localCar.yaw += (-moveX) * steerRate * dirSign * dt;
+
+    localCar.x += Math.sin(localCar.yaw) * localCar.speed * dt;
+    localCar.z += Math.cos(localCar.yaw) * localCar.speed * dt;
+    if (resolveCollision(localCar, 1.8)) localCar.speed *= -0.25;
+
+    local.x = localCar.x; local.z = localCar.z; local.y = 0.6;
+    // Gently follow behind car unless looking around manually
+    if (!lookTouch.active && document.pointerLockElement !== glCanvas) {
+      let dYaw = Math.atan2(Math.sin(localCar.yaw - local.yaw), Math.cos(localCar.yaw - local.yaw));
+      local.yaw += dYaw * Math.min(1, dt * 3.5);
+    }
+  } else {
+    // On-Foot Movement + Sprint + Jump + Crouch
+    const sprint = keys.ShiftLeft || keys.ShiftRight;
+    const spd = local.stance ? 3.4 : (sprint ? 10.6 : 6.8);
+    const fwdX = Math.sin(local.yaw), fwdZ = Math.cos(local.yaw);
+    const rgtX = -fwdZ, rgtZ = fwdX;
+    let vx = fwdX * moveY + rgtX * moveX;
+    let vz = fwdZ * moveY + rgtZ * moveX;
+    const l = Math.hypot(vx, vz);
+    if (l > 1) { vx /= l; vz /= l; }
+    local.x += vx * spd * dt;
+    local.z += vz * spd * dt;
+    resolveCollision(local, 0.55);
+
+    if (keys.Space && local.y <= 0.01) local.vy = 6.2;
+    local.vy -= 18.0 * dt;
+    local.y += local.vy * dt;
+    if (local.y < 0) { local.y = 0; local.vy = 0; }
+
+    // Fire Weapon / Punch
+    if ((mouseFire || touchFire || gp.fire) && now - lastShotClient > 110) {
+      lastShotClient = now;
+      const dx = Math.sin(local.yaw) * Math.cos(local.pitch);
+      const dy = Math.sin(local.pitch);
+      const dz = Math.cos(local.yaw) * Math.cos(local.pitch);
+      sendMsg({ t: "fire", ox: +local.x.toFixed(1), oy: +(local.y + 1.45).toFixed(1), oz: +local.z.toFixed(1),
+                dx: +dx.toFixed(3), dy: +dy.toFixed(3), dz: +dz.toFixed(3) });
+    }
+  }
+
+  evaluateContextAction();
+
+  // Send 18 Hz state packet to ESP32-S3 server
+  if (now - lastSyncSent >= 55) {
+    lastSyncSent = now;
+    const pkt = {
+      t: "u", x: +local.x.toFixed(1), y: +local.y.toFixed(1), z: +local.z.toFixed(1),
+      a: +local.yaw.toFixed(2), p: +local.pitch.toFixed(2), s: local.stance, w: local.weap
+    };
+    if (myCarIdx >= 0) {
+      pkt.cx = +localCar.x.toFixed(1); pkt.cz = +localCar.z.toFixed(1);
+      pkt.ca = +localCar.yaw.toFixed(2); pkt.cs = +localCar.speed.toFixed(1); pkt.ct = +localCar.steer.toFixed(2);
+    }
+    sendMsg(pkt);
+  }
+}
+
+function render(now) {
+  const dt = Math.min(0.06, (now - lastFrame) * 0.001);
+  lastFrame = now;
+
+  tickLocal(dt, now);
+  tickAudio(dt);
+
+  // Resize WebGL & label overlay cleanly
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.floor(window.innerWidth * dpr), h = Math.floor(window.innerHeight * dpr);
+  if (glCanvas.width !== w || glCanvas.height !== h) {
+    glCanvas.width = w; glCanvas.height = h;
+    lblCanvas.width = window.innerWidth; lblCanvas.height = window.innerHeight;
+  }
+  gl.viewport(0, 0, w, h);
+  gl.enable(gl.DEPTH_TEST);
+
+  // Synced Day/Night Sky & Lighting
+  const hr = world.hr;
+  const sunAng = ((hr - 6) / 24) * Math.PI * 2;
+  const sunElev = Math.sin(sunAng);
+  const night = Math.max(0, Math.min(1, 0.5 - sunElev * 1.7));
+  const sunset = Math.max(0, 1 - Math.abs(sunElev) * 4.5);
+
+  const skyR = (0.34 * (1 - night) + 0.03 * night) + sunset * 0.44;
+  const skyG = (0.56 * (1 - night) + 0.05 * night) + sunset * 0.16;
+  const skyB = (0.86 * (1 - night) + 0.11 * night) - sunset * 0.12;
+  gl.clearColor(skyR, skyG, skyB, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  // Camera placement (3rd person / hood / classic top-down)
+  const px = myCarIdx >= 0 ? localCar.x : local.x;
+  const py = myCarIdx >= 0 ? 1.1 : (local.y + (local.stance ? 1.0 : 1.55));
+  const pz = myCarIdx >= 0 ? localCar.z : local.z;
+  let ex, ey, ez, tx, ty, tz;
+  if (camMode === 2) {
+    ex = px; ey = 46; ez = pz - 16;
+    tx = px; ty = 0; tz = pz;
+  } else if (camMode === 1) {
+    ex = px + Math.sin(local.yaw) * 0.4; ey = py + 0.25; ez = pz + Math.cos(local.yaw) * 0.4;
+    tx = ex + Math.sin(local.yaw) * 20; ty = ey + Math.sin(local.pitch) * 20; tz = ez + Math.cos(local.yaw) * 20;
+  } else {
+    const dist = myCarIdx >= 0 ? 10.5 : 6.2;
+    ex = px - Math.sin(local.yaw) * dist;
+    ey = py + (myCarIdx >= 0 ? 3.8 : 2.1) - Math.sin(local.pitch) * 2.5;
+    ez = pz - Math.cos(local.yaw) * dist;
+    tx = px + Math.sin(local.yaw) * 14;
+    ty = py + Math.sin(local.pitch) * 8;
+    tz = pz + Math.cos(local.yaw) * 14;
+  }
+
+  const proj = matPersp(1.02, w / h, 0.4, 290);
+  const view = matLookAt(ex, ey, ez, tx, ty, tz);
+  const vp = matMul(proj, view);
+
+  gl.useProgram(prog);
+  gl.uniformMatrix4fv(loc.uVP, false, vp);
+  gl.uniform3f(loc.uSunDir, Math.cos(sunAng) * 0.7, Math.max(0.25, Math.abs(sunElev)), 0.55);
+  gl.uniform3f(loc.uSunCol, 1.0 - night * 0.62 + sunset * 0.25, 0.94 - night * 0.56, 0.85 - night * 0.35);
+  gl.uniform3f(loc.uAmbCol, 0.36 - night * 0.16, 0.38 - night * 0.15, 0.44 - night * 0.10);
+  gl.uniform3f(loc.uFogCol, skyR, skyG, skyB);
+  gl.uniform1f(loc.uFogFar, 225.0);
+  gl.uniform1f(loc.uNight, night);
+
+  // 1. Static City
+  drawMesh(cityMesh, matIdentity());
+
+  // 2. Synced Traffic Lights at Nearby Intersections
+  const nsMesh = world.lp === 0 ? greenLightMesh : world.lp === 1 ? yellowLightMesh : redLightMesh;
+  const ewMesh = world.lp === 2 ? greenLightMesh : world.lp === 3 ? yellowLightMesh : redLightMesh;
+  for (let rx = -180; rx <= 180; rx += 60) {
+    for (let rz = -180; rz <= 180; rz += 60) {
+      if (Math.hypot(rx - px, rz - pz) > 130) continue;
+      drawMesh(nsMesh, matTRS(rx + 8.5, 5.4, rz + 8.5, 0, 0.55, 0.55, 0.55));
+      drawMesh(ewMesh, matTRS(rx - 8.5, 5.4, rz - 8.5, 0, 0.55, 0.55, 0.55));
+    }
+  }
+
+  // 3. Landmark & Active Mission Beacons (Pulsing Pillars)
+  const pulse = 0.8 + Math.sin(now * 0.005) * 0.25;
+  drawMesh(beaconGold, matTRS(world.mx, 14, world.mz, now * 0.002, 1.1 * pulse, 28, 1.1 * pulse));
+  drawMesh(beaconGreen, matTRS(LANDMARKS.pawn.x, 2.2, LANDMARKS.pawn.z, now * 0.003, 0.8, 3.8, 0.8));
+  drawMesh(beaconCyan, matTRS(LANDMARKS.spray.x, 2.2, LANDMARKS.spray.z, now * 0.003, 1.0, 3.8, 1.0));
+
+  // 4. Synced Pickups
+  for (const pk of world.pickups) {
+    const pm = pk[1] === 0 ? beaconGreen : pk[1] === 3 ? beaconCyan : beaconGold;
+    drawMesh(pm, matTRS(pk[2], 0.85 + Math.sin(now * 0.005 + pk[0]) * 0.2, pk[3], now * 0.003, 0.65, 0.65, 0.65));
+  }
+
+  // 5. Synced Cars (18 live city vehicles!)
+  for (const c of world.cars) {
+    const isMine = (c[0] === myCarIdx);
+    const cx = isMine ? localCar.x : c[3];
+    const cz = isMine ? localCar.z : c[4];
+    const cyaw = isMine ? localCar.yaw : c[5];
+    const mesh = getCarMesh(c[1], c[2]);
+    drawMesh(mesh, matTRS(cx, 0, cz, cyaw, 1, c[10] === 5 ? 0.65 : 1, 1));
+    // Flashing siren beam on active cop cars
+    if (c[11] === 1) {
+      const fl = ((now >> 7) & 1) ? redLightMesh : beaconCyan;
+      drawMesh(fl, matTRS(cx, 2.15, cz, 0, 1.35, 0.35, 0.55));
+    }
+  }
+
+  // 6. Synced Players (excluding self in hood/first-person mode)
+  lblCtx.clearRect(0, 0, lblCanvas.width, lblCanvas.height);
+  lblCtx.font = "bold 12px monospace"; lblCtx.textAlign = "center";
+  for (const p of world.players) {
+    if (p.al === 0 || p.ci >= 0) continue;
+    const isSelf = p.i === myId;
+    if (isSelf && camMode === 1) continue;
+    const rx = isSelf ? local.x : p.x, ry = isSelf ? local.y : p.y, rz = isSelf ? local.z : p.z;
+    const ra = isSelf ? local.yaw : p.a;
+    const sy = (isSelf ? local.stance : p.st) ? 0.72 : 1.0;
+    drawMesh(playerMeshes[p.c % playerMeshes.length], matTRS(rx, ry, rz, ra, 1, sy, 1));
+    if (!isSelf) {
+      // Project player name tag
+      const clipX = vp[0]*rx + vp[4]*(ry+2.25) + vp[8]*rz + vp[12];
+      const clipY = vp[1]*rx + vp[5]*(ry+2.25) + vp[9]*rz + vp[13];
+      const clipW = vp[3]*rx + vp[7]*(ry+2.25) + vp[11]*rz + vp[15];
+      if (clipW > 0.5) {
+        const sx = (clipX / clipW * 0.5 + 0.5) * lblCanvas.width;
+        const sy2 = (-clipY / clipW * 0.5 + 0.5) * lblCanvas.height;
+        lblCtx.fillStyle = "rgba(0,0,0,0.65)";
+        lblCtx.fillRect(sx - 44, sy2 - 11, 88, 17);
+        lblCtx.fillStyle = "#fbbf24";
+        lblCtx.fillText(p.n, sx, sy2 + 2);
+      }
+    }
+  }
+
+  // 7. Synced Cops & Police Helicopter
+  for (const cp of world.cops) {
+    drawMesh(cp[4] ? swatMesh : copMesh, matTRS(cp[1], 0, cp[2], cp[3]));
+  }
+  if (world.heli[0]) {
+    const [, hx, hy, hz, hyaw, spx, spz] = world.heli;
+    drawMesh(heliBodyMesh, matTRS(hx, hy, hz, hyaw));
+    drawMesh(heliRotorMesh, matTRS(hx, hy + 1.05, hz, now * 0.025));
+    drawMesh(spotMesh, matTRS(spx, 0.08, spz, 0, 5.2, 0.1, 5.2));
+  }
+
+  // 8. Gunshots & Explosions VFX
+  for (let i = fxShots.length - 1; i >= 0; i--) {
+    const s = fxShots[i];
+    s.ttl -= dt;
+    if (s.ttl <= 0) { fxShots.splice(i, 1); continue; }
+    const mx = (s.ax + s.bx) * 0.5, my = (s.ay + s.by) * 0.5, mz = (s.az + s.bz) * 0.5;
+    const len = Math.min(40, Math.hypot(s.bx - s.ax, s.bz - s.az));
+    const yaw = Math.atan2(s.bx - s.ax, s.bz - s.az);
+    drawMesh(tracerMesh, matTRS(mx, my, mz, yaw, 0.09, 0.09, len));
+  }
+  for (let i = fxBooms.length - 1; i >= 0; i--) {
+    const b = fxBooms[i];
+    b.ttl -= dt;
+    if (b.ttl <= 0) { fxBooms.splice(i, 1); continue; }
+    const sc = (1 - b.ttl / 0.75) * 9.5 + 1.5;
+    drawMesh(boomMesh, matTRS(b.x, sc * 0.45, b.z, now * 0.01, sc, sc, sc));
+  }
+
+  // Minimap & Open Full Map
+  drawCityMap(document.getElementById("radar"), true);
+  if (!document.getElementById("mapModal").classList.contains("hidden")) {
+    drawCityMap(document.getElementById("fullMap"), false);
+  }
+
+  requestAnimationFrame(render);
+}
+
+applyControlModeUI();
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
