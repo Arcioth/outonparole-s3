@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<title>Out on Parole // ESP32-S3 WebAssembly Port</title>
+<style>
+  :root {
+    --bg: #080a0f;
+    --panel: rgba(10, 13, 20, 0.82);
+    --border: rgba(255, 255, 255, 0.16);
+    --amber: #f59e0b;
+    --gold: #fbbf24;
+    --text: #eef1f7;
+    --dim: #9aa5b8;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text); font-family: var(--sans);
+    touch-action: none;
+  }
+  canvas#canvas {
+    position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
+    background: #080a0f; outline: none;
+  }
+
+  /* Compact top-center / top-right control toolbar */
+  .bar {
+    position: fixed; top: max(8px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    z-index: 20; display: flex; align-items: center; gap: 6px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 4px 8px; backdrop-filter: blur(8px); font-family: var(--mono); font-size: 11px;
+  }
+  .bar.hidden { display: none; }
+  .pill {
+    background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: var(--text);
+    border-radius: 7px; padding: 4px 8px; font: inherit; font-weight: 700; cursor: pointer;
+  }
+  .pill.on { border-color: var(--amber); color: var(--gold); }
+  #netDot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; display: inline-block; }
+  #netDot.ok { background: #10b981; box-shadow: 0 0 8px #10b981; }
+
+  /* Tablet / Phone Multi-Touch Overlay (feeds directly into C Input struct) */
+  .touch-ui { position: fixed; inset: 0; z-index: 15; pointer-events: none; display: none; }
+  .touch-ui.active { display: block; }
+  .look-pad { position: fixed; left: 34%; right: 0; top: 52px; bottom: 0; pointer-events: auto; }
+  .stick-base {
+    position: fixed; left: max(18px, env(safe-area-inset-left)); bottom: max(18px, env(safe-area-inset-bottom));
+    width: 142px; height: 142px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,255,255,0.09), rgba(255,255,255,0.02));
+    border: 2px solid rgba(255,255,255,0.25); pointer-events: auto;
+  }
+  .stick-knob {
+    position: absolute; left: 50%; top: 50%; width: 56px; height: 56px;
+    margin: -28px 0 0 -28px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, rgba(251,191,36,0.92), rgba(217,119,6,0.75));
+    border: 2px solid rgba(255,255,255,0.7);
+  }
+  .pedals {
+    position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(206px, env(safe-area-inset-bottom));
+    display: none; gap: 10px; pointer-events: auto;
+  }
+  .pedals.show { display: flex; }
+  .pedal {
+    width: 72px; height: 68px; border-radius: 13px; border: 1.5px solid rgba(255,255,255,0.3);
+    background: rgba(10, 14, 22, 0.72); color: #fff; font-family: var(--mono);
+    font-weight: 800; font-size: 12px; display: grid; place-items: center;
+  }
+  .pedal.gas { border-color: #34d399; color: #6ee7b7; }
+  .pedal.brk { border-color: #f87171; color: #fca5a5; }
+
+  .tpad {
+    position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
+    display: grid; grid-template-columns: repeat(3, 60px); gap: 8px; pointer-events: auto;
+  }
+  .tb {
+    width: 60px; height: 54px; border-radius: 13px; border: 1.5px solid rgba(255,255,255,0.28);
+    background: rgba(12, 16, 26, 0.72); color: #fff; font-family: var(--mono);
+    font-weight: 800; font-size: 11px; display: grid; place-items: center;
+    backdrop-filter: blur(4px);
+  }
+  .tb.fire {
+    grid-column: span 2; width: 100%; height: 60px; font-size: 14px;
+    background: radial-gradient(circle at 30% 30%, rgba(239,68,68,0.88), rgba(185,28,28,0.85));
+    border-color: #fca5a5;
+  }
+  .tb.amber { background: rgba(245, 158, 11, 0.28); border-color: var(--amber); color: var(--gold); }
+  .tb.down { transform: scale(0.92); filter: brightness(1.3); }
+
+  /* Startup / Callsign Overlay */
+  .overlay {
+    position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
+    background: rgba(7, 9, 14, 0.90); backdrop-filter: blur(12px); padding: 16px;
+  }
+  .overlay.hidden { display: none; }
+  .card {
+    width: min(470px, 100%); background: #10141f; border: 1px solid rgba(245,158,11,0.48);
+    border-radius: 18px; padding: 20px; box-shadow: 0 24px 64px rgba(0,0,0,0.75);
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .eyebrow { font-family: var(--mono); font-size: 11px; color: var(--amber); letter-spacing: 0.12em; }
+  h1 { margin: 0; font-size: 24px; color: var(--gold); letter-spacing: 0.04em; }
+  p { margin: 0; font-size: 13px; color: var(--dim); line-height: 1.5; }
+  .row { display: flex; gap: 8px; }
+  .inp {
+    flex: 1; min-height: 44px; background: #090b11; border: 1px solid var(--border);
+    border-radius: 10px; padding: 0 12px; color: #fff; font-family: var(--mono); font-size: 14px;
+  }
+  .go {
+    min-height: 44px; padding: 0 20px; border: none; border-radius: 10px; cursor: pointer;
+    background: linear-gradient(180deg, #f59e0b, #d97706); color: #090a0f; font-weight: 800; font-size: 14px;
+  }
+  .go:disabled { opacity: 0.5; cursor: wait; }
+  .status { font-family: var(--mono); font-size: 11.5px; color: #38bdf8; }
+  .grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    background: #0a0d14; border: 1px solid var(--border); border-radius: 10px; padding: 10px;
+    font-size: 11px; color: var(--dim);
+  }
+  .grid strong { color: var(--text); display: block; margin-bottom: 3px; font-family: var(--mono); }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+
+<div id="topBar" class="bar hidden">
+  <span id="netDot"></span>
+  <span id="netStatus">SYNC</span>
+  <button id="modeBtn" class="pill" type="button" onclick="cycleCtrl()">AUTO</button>
+  <button class="pill" type="button" onpointerdown="tapBtn(9,1)" onpointerup="tapBtn(9,0)" onpointerleave="tapBtn(9,0)">MAP</button>
+  <button class="pill" type="button" onclick="pulseBtn(11)">CAM</button>
+  <button class="pill" type="button" onclick="pulseBtn(12)">RADIO</button>
+  <button class="pill" type="button" onclick="pulseBtn(10)">PAUSE</button>
+</div>
+
+<div id="touchUi" class="touch-ui">
+  <div id="lookPad" class="look-pad"></div>
+  <div id="stickBase" class="stick-base"><div id="stickKnob" class="stick-knob"></div></div>
+  <div id="pedals" class="pedals">
+    <button id="pBrk" class="pedal brk" type="button">REV / BRK</button>
+    <button id="pGas" class="pedal gas" type="button">GAS</button>
+  </div>
+  <div class="tpad">
+    <button id="tbCar" class="tb amber" type="button">CAR / F</button>
+    <button id="tbJump" class="tb" type="button">JUMP</button>
+    <button id="tbWeap" class="tb" type="button">WEAP</button>
+    <button id="tbAim" class="tb" type="button">AIM</button>
+    <button id="tbRld" class="tb" type="button">RLD</button>
+    <button id="tbHorn" class="tb" type="button">HORN</button>
+    <button id="tbFire" class="tb fire" type="button">FIRE</button>
+    <button id="tbCrch" class="tb" type="button">CRCH</button>
+  </div>
+</div>
+
+<div id="bootOverlay" class="overlay">
+  <div class="card">
+    <div class="eyebrow">SHAYDEX-CODES/OUTONPAROLE · WASM + ESP32-S3 MP PORT</div>
+    <h1>OUT ON PAROLE</h1>
+    <p>Genuine C + raylib WebGL2 port of <strong>shaydex-codes/outonparole</strong> running directly from your ESP32-S3 with real-time WebSocket multiplayer world sync, original OGG voice/SFX bank, and native Tablet + PC controls.</p>
+    <div id="bootStatus" class="status">Loading WebAssembly engine...</div>
+    <div class="row">
+      <input id="callsign" class="inp" maxlength="14" value="Parolee" placeholder="Callsign..." />
+      <button id="playBtn" class="go" type="button" disabled onclick="startGame()">LOADING...</button>
+    </div>
+    <div class="grid">
+      <div>
+        <strong>PC CONTROLS</strong>
+        WASD Move/Drive · Click Mouse Look<br/>
+        LMB Shoot · RMB Aim · F Car/Buy<br/>
+        Space Jump/Drift · Shift Sprint<br/>
+        R Reload · Q/E Weap · H Horn · M Map
+      </div>
+      <div>
+        <strong>TABLET / TOUCH</strong>
+        Left Stick: Walk &amp; Steer<br/>
+        Right Screen: Drag Aim/Look<br/>
+        GAS / BRK pedals auto-show in car<br/>
+        Toggle AUTO / TOUCH / PC anytime
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const isTouch = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+let ctrlMode = "AUTO"; // AUTO | TOUCH | PC
+let wasmReady = false, started = false;
+let ws = null, myNetId = -1;
+let stickX = 0, stickY = 0, pedalGas = false, pedalBrk = false;
+
+var Module = {
+  canvas: document.getElementById("canvas"),
+  print: function(t) { console.log("[OOP]", t); },
+  printErr: function(t) { console.warn("[OOP-ERR]", t); },
+  setStatus: function(t) {
+    if (t) document.getElementById("bootStatus").textContent = t;
+  },
+  onRuntimeInitialized: function() {
+    wasmReady = true;
+    document.getElementById("bootStatus").textContent = "Engine ready (WebGL2 + Audio + World Sync).";
+    const btn = document.getElementById("playBtn");
+    btn.disabled = false;
+    btn.textContent = "PLAY";
+    syncCanvasSize();
+  }
+};
+
+function syncCanvasSize() {
+  if (!wasmReady || !Module._web_resize) return;
+  Module._web_resize(window.innerWidth, window.innerHeight);
+}
+window.addEventListener("resize", syncCanvasSize);
+
+function applyTouchVisibility() {
+  const show = started && (ctrlMode === "TOUCH" || (ctrlMode === "AUTO" && isTouch));
+  document.getElementById("touchUi").classList.toggle("active", show);
+  document.getElementById("modeBtn").textContent = ctrlMode;
+  document.getElementById("modeBtn").classList.toggle("on", show);
+}
+function cycleCtrl() {
+  ctrlMode = ctrlMode === "AUTO" ? "TOUCH" : ctrlMode === "TOUCH" ? "PC" : "AUTO";
+  applyTouchVisibility();
+}
+
+function pushMove() {
+  if (!wasmReady || !Module._web_touch_move) return;
+  let my = -stickY;
+  if (pedalGas) my = 1.0;
+  else if (pedalBrk) my = -1.0;
+  Module._web_touch_move(stickX, my);
+}
+function tapBtn(bit, down) {
+  if (wasmReady && Module._web_touch_btn) Module._web_touch_btn(bit, down ? 1 : 0);
+}
+function pulseBtn(bit) {
+  tapBtn(bit, 1);
+  setTimeout(() => tapBtn(bit, 0), 90);
+}
+
+function startGame() {
+  if (!wasmReady) return;
+  started = true;
+  if (window.__oopStartAudio) window.__oopStartAudio();
+  const name = (document.getElementById("callsign").value || "Parolee").trim();
+  if (Module.ccall) Module.ccall("net_set_name", null, ["string"], [name]);
+  document.getElementById("bootOverlay").classList.add("hidden");
+  document.getElementById("topBar").classList.remove("hidden");
+  syncCanvasSize();
+  applyTouchVisibility();
+  window.__oopNetStart();
+  if (!isTouch && ctrlMode !== "TOUCH") {
+    document.getElementById("canvas").requestPointerLock?.();
+  }
+}
+
+document.getElementById("canvas").addEventListener("mousedown", () => {
+  if (!started) return;
+  if (window.__oopStartAudio) window.__oopStartAudio();
+  if (ctrlMode === "PC" || (ctrlMode === "AUTO" && !isTouch)) {
+    if (document.pointerLockElement !== document.getElementById("canvas")) {
+      document.getElementById("canvas").requestPointerLock?.();
+    }
+  }
+});
+
+// Poll car state for automatic driving pedal overlay on tablets
+setInterval(() => {
+  if (!wasmReady || !started || !Module._web_in_car) return;
+  const inCar = Module._web_in_car() === 1;
+  const touchVisible = document.getElementById("touchUi").classList.contains("active");
+  document.getElementById("pedals").classList.toggle("show", touchVisible && inCar);
+  document.getElementById("tbJump").textContent = inCar ? "DRIFT" : "JUMP";
+}, 250);
+
+// ---- Multi-Touch Stick + Drag-Look + Action Buttons
+const stickBase = document.getElementById("stickBase");
+const stickKnob = document.getElementById("stickKnob");
+let stickId = null;
+stickBase.addEventListener("touchstart", (e) => {
+  e.preventDefault();
+  if (window.__oopStartAudio) window.__oopStartAudio();
+  const t = e.changedTouches[0];
+  stickId = t.identifier;
+  moveStick(t.clientX, t.clientY);
+}, { passive: false });
+stickBase.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (t.identifier === stickId) moveStick(t.clientX, t.clientY);
+}, { passive: false });
+function endStick(e) {
+  for (const t of e.changedTouches) if (t.identifier === stickId) {
+    stickId = null; stickX = 0; stickY = 0;
+    stickKnob.style.transform = "translate(0px,0px)";
+    pushMove();
+  }
+}
+stickBase.addEventListener("touchend", endStick);
+stickBase.addEventListener("touchcancel", endStick);
+function moveStick(cx, cy) {
+  const r = stickBase.getBoundingClientRect();
+  let dx = (cx - (r.left + r.width / 2)) / 50;
+  let dy = (cy - (r.top + r.height / 2)) / 50;
+  const l = Math.hypot(dx, dy);
+  if (l > 1) { dx /= l; dy /= l; }
+  stickX = dx; stickY = dy;
+  stickKnob.style.transform = `translate(${dx * 42}px, ${dy * 42}px)`;
+  pushMove();
+}
+
+const lookPad = document.getElementById("lookPad");
+let lookId = null, lookX = 0, lookY = 0;
+lookPad.addEventListener("touchstart", (e) => {
+  e.preventDefault();
+  const t = e.changedTouches[0];
+  lookId = t.identifier; lookX = t.clientX; lookY = t.clientY;
+}, { passive: false });
+lookPad.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (t.identifier === lookId) {
+    const dx = (t.clientX - lookX) * 0.0055;
+    const dy = (t.clientY - lookY) * 0.0042;
+    lookX = t.clientX; lookY = t.clientY;
+    if (wasmReady && Module._web_touch_look) Module._web_touch_look(dx, dy);
+  }
+}, { passive: false });
+lookPad.addEventListener("touchend", (e) => {
+  for (const t of e.changedTouches) if (t.identifier === lookId) lookId = null;
+});
+
+function bindTouch(id, onDown, onUp) {
+  const el = document.getElementById(id);
+  el.addEventListener("touchstart", (e) => { e.preventDefault(); el.classList.add("down"); onDown(); }, { passive: false });
+  el.addEventListener("touchend", (e) => { e.preventDefault(); el.classList.remove("down"); if (onUp) onUp(); }, { passive: false });
+  el.addEventListener("touchcancel", () => { el.classList.remove("down"); if (onUp) onUp(); });
+}
+bindTouch("tbFire", () => tapBtn(0, 1), () => tapBtn(0, 0));
+bindTouch("tbAim",  () => tapBtn(1, 1), () => tapBtn(1, 0));
+bindTouch("tbJump", () => tapBtn(2, 1), () => tapBtn(2, 0));
+bindTouch("tbCar",  () => tapBtn(4, 1), () => tapBtn(4, 0));
+bindTouch("tbRld",  () => tapBtn(5, 1), () => tapBtn(5, 0));
+bindTouch("tbWeap", () => tapBtn(6, 1), () => tapBtn(6, 0));
+bindTouch("tbHorn", () => tapBtn(8, 1), () => tapBtn(8, 0));
+bindTouch("tbCrch", () => tapBtn(13, 1), () => tapBtn(13, 0));
+bindTouch("pGas",   () => { pedalGas = true; pushMove(); }, () => { pedalGas = false; pushMove(); });
+bindTouch("pBrk",   () => { pedalBrk = true; pushMove(); }, () => { pedalBrk = false; pushMove(); });
+
+// ---- WebSocket Multiplayer World Sync Bridge (ESP32-S3 Hub <-> C net.c)
+window.__oopSendRaw = function(str) {
+  if (ws && ws.readyState === 1) ws.send(str);
+};
+window.__oopSend = function(obj) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+};
+window.__oopNetStart = function() {
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+  if (!location.host) return;
+  const proto = location.protocol === "https:" ? "wss://" : "ws://";
+  ws = new WebSocket(proto + location.host + "/ws");
+  ws.onopen = () => {
+    document.getElementById("netDot").classList.add("ok");
+    document.getElementById("netStatus").textContent = "SYNCED";
+  };
+  ws.onclose = () => {
+    document.getElementById("netDot").classList.remove("ok");
+    document.getElementById("netStatus").textContent = "SOLO";
+    setTimeout(() => { if (started) window.__oopNetStart(); }, 2500);
+  };
+  ws.onmessage = (ev) => {
+    if (!wasmReady) return;
+    let d;
+    try { d = JSON.parse(ev.data); } catch { return; }
+    if (d.t === "you") {
+      myNetId = d.id;
+      Module._net_set_self_id(d.id);
+    } else if (d.t === "p") {
+      Module.ccall("net_rx_peer", null,
+        ["number","string","number","number","number","number","number","number","number","number","number","number","number","number","number","number","number","number","number"],
+        [d.id, d.n || "Crew", d.x, d.y, d.z, d.a, d.p || 0, d.an || 0, d.w || 0, d.ic || 0, d.cm || 0,
+         d.r || 240, d.g || 148, d.b || 32, d.sp || 0, d.st || 0, d.sr || 0, d.hr || 0, d.ht || 0]);
+    } else if (d.t === "bye") {
+      Module._net_rx_leave(d.id);
+    } else if (d.t === "clk") {
+      Module._net_rx_world(d.c, d.h);
+    } else if (d.t === "shot") {
+      Module._net_rx_shot(d.id, d.ax, d.ay, d.az, d.bx, d.by, d.bz, d.w || 1);
+    } else if (d.t === "boom") {
+      Module._net_rx_boom(d.id, d.x, d.y, d.z, d.r || 10);
+    } else if (d.t === "ev") {
+      Module.ccall("net_rx_msg", null, ["string","string"], [d.m || "", d.b || ""]);
+    }
+  };
+};
+</script>
+<script async src="outonparole.js"></script>
+</body>
+</html>

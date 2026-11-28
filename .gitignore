@@ -3,3 +3,6 @@
 __pycache__/
 *.pyc
 include/webpage.h
+include/web_bundle.h
+port/raw/
+port/build/

@@ -1,28 +1,24 @@
-# OUT ON PAROLE // ESP32-S3 Multiplayer Edition
+# Out on Parole // Real C + raylib WebAssembly Port for ESP32-S3 (Multiplayer)
 
-An ESP32-S3 SoftAP multiplayer 3D WebGL open-world crime game inspired by and adapted from [shaydex-codes/outonparole](https://github.com/shaydex-codes/outonparole), built to run completely standalone on an **ESP32-S3-N16R8** with real-time WebSocket world synchronization and native controls for **Tablets, Phones, and PCs**.
+A genuine **WebAssembly + WebGL2 + WebAudio port** of [shaydex-codes/outonparole](https://github.com/shaydex-codes/outonparole) compiled with **Emscripten + raylib 5.5 (`PLATFORM_WEB` / GLES3)** and hosted directly on an **ESP32-S3-N16R8** with real-time WebSocket multiplayer world synchronization and native **Tablet + PC** controls.
 
-## Features
-- **Synced Open-World City:** Shared day/night cycle, synchronized traffic lights, Harbor Row docks & shoreline, Market Row shops, Downtown skyline, Sunset Terrace, Walt's Lot, Pawn Kings Gun Shop, Pay'n'Spray Respray Garage, Hospital, and Police Precinct.
-- **Real-Time Multiplayer World Sync (up to 6 players):**
-  - Synced player avatars (on-foot, crouching, aiming, firing, driving)
-  - 18 shared city vehicles across all 10 *Out on Parole* classes (Sedan, Compact, Hatchback, Minivan, Pickup, SUV, Wagon, Offroad, Police Cruiser, Taxi) — steal, drive, honk, activate sirens, crash, or explode together
-  - Server-authoritative Police AI, Wanted Stars (0–5★), Police Cruisers, and overhead Police Helicopter at 3★+
-  - Shared 5-mission **Walt Storyline** (*Day Three*, *Dale's Wagon*, *Spin Cycle*, *Export Quality*, *Ray Runs*) playable solo or co-op
-  - Synced shop robberies, Pawn Kings gun counter, Pay'n'Spray heat clearing, cash drops, gunfire tracers, and explosions
-- **Tablet & PC Controls:**
-  - **PC:** `WASD` Move/Drive, `Mouse` Aim/Camera, `LMB` Shoot/Punch, `F` Car In/Out, `Shift` Sprint, `Space` Jump/Handbrake, `R` Reload, `Q/E` or `1-4` Weapons, `C` Crouch, `H` Horn/Siren, `B` Shop/Rob/Job, `V` Camera Mode, `M` City Map, `Tab` Car Radio, plus Gamepad support.
-  - **Tablet / Touch:** Dual-zone touch controls (left virtual stick + driving pedal mode, right drag-to-aim/look, ergonomic Fire/Car/Drift/Reload/Weap/Rob/Map/Cam buttons).
-- **Procedural WebAudio:** Synthesized car engines, police sirens, 3 car radio stations, gunshots, explosions, cash chimes, and footsteps with zero external CDN dependencies.
+## What's Inside
+- **`port/`**: The ported C codebase of `shaydex-codes/outonparole` (`world.c`, `car.c`, `render.c`, `combat.c`, `cops.c`, `ped.c`, `ped_anim.c`, `hud.c`, `audio.c`, `fx.c`, `jobs.c`, `missions.c`, `camera.c`, `pack.c`, `vorbis.c`, `out.c`, `main.c`) plus:
+  - **`port/src/net.c` & `port/src/net.h`**: Real-time C multiplayer sync rendering remote players with `outonparole`'s skinned characters, animations, vehicles, sirens, gunshots/tracers, explosions, radar blips, name tags, and synchronized world clock + traffic lights.
+  - **`port/src/out.c`**: Single-threaded Emscripten WebAudio mixer streaming `audio.c`'s 44.1 kHz stereo output (all 64 original `.ogg` SFX & voices + synthesized car engines, sirens, skids, horns, and ambience).
+  - **`port/web/index.html`**: Responsive Tablet/Phone multi-touch overlay + PC Pointer Lock & Gamepad shell bridged directly into `outonparole`'s native `Input` struct.
+  - **`port/tools/gen_assets.py`**: Builds `build/assets.c` in `src/pack.c`'s exact LZMA format when raw third-party Blender packs are not present.
+- **`src/main.cpp`**: ESP32-S3 SoftAP (`OUTONPAROLE-S3 @ http://192.168.4.1`) serving the gzipped WebAssembly engine (~547 KB total) from PROGMEM alongside the `/ws` WebSocket multiplayer relay & world clock timekeeper.
 
-## Quick Start
-1. Flash onto your ESP32-S3 via **s3forge** (Desktop or Android OTG) or PlatformIO:
-   ```bash
-   python3 scripts/pack_web.py
-   pio run -t upload
-   ```
-2. Connect your tablet, phone, or PC to Wi-Fi **`OUTONPAROLE-S3`** (open AP).
-3. Open **`http://192.168.4.1`** in any modern browser.
+## Rebuild From Source
+```bash
+# 1. Build WebAssembly port (requires Emscripten + python3 numpy)
+./port/build_wasm.sh
+
+# 2. Pack gzipped WASM/JS/HTML into ESP32-S3 PROGMEM and build firmware
+python3 scripts/pack_web.py
+pio run -t upload
+```
 
 ## Credits
-- Original game concept, city districts, missions, weapon tuning, and car classes inspired by [shaydex-codes/outonparole](https://github.com/shaydex-codes/outonparole).
+- Original open-world crime game in C and raylib: [shaydex-codes/outonparole](https://github.com/shaydex-codes/outonparole).
